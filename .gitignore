@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+*.log
+*.tsbuildinfo
+
+# Variables de entorno: nunca versionar secretos
+.env
+.env.*
+!.env.example
+
+.DS_Store
+Thumbs.db

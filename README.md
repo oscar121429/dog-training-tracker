@@ -1,0 +1,63 @@
+# Dog Training App
+
+Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: **Fase 0** (cimientos). Solo existe `GET /api/health`.
+
+## Requisitos
+
+- Node.js >= 22 y npm
+- PostgreSQL (instalación nativa; probado con v18 en Windows 11)
+
+## Estructura
+
+| Carpeta   | Contenido                                                     |
+| --------- | ------------------------------------------------------------- |
+| `client/` | React + Vite + React Router + Tailwind CSS                    |
+| `server/` | Express + TypeScript + `pg`; migraciones SQL en `migrations/` |
+| `shared/` | Tipos y esquemas Zod compartidos (`@dog-training/shared`)     |
+| `docs/`   | Documentación técnica                                         |
+
+## Instalación
+
+```powershell
+npm install        # instala todo y compila shared (postinstall)
+copy .env.example .env
+```
+
+Edita `.env` (ignorado por Git) con tus datos. `DATABASE_URL` tiene el formato
+`postgresql://USUARIO:CONTRASEÑA@localhost:5432/NOMBRE_BD`; si la contraseña lleva caracteres
+especiales, codifícala en formato URL. Crea antes una base de datos vacía para el proyecto.
+
+## Ejecución
+
+```powershell
+npm run dev          # shared (watch) + API en :3000 + web en :5173
+npm run dev:server   # solo API
+npm run dev:client   # solo web (proxy /api -> localhost:3000)
+```
+
+Comprobación: abre <http://localhost:5173> o `curl http://localhost:3000/api/health`.
+
+- BD disponible: `200 {"status":"ok","database":"up"}`
+- BD no disponible: `503 {"status":"error","database":"down","message":"Servicio no disponible"}`
+
+## Scripts
+
+| Script                                | Acción                                            |
+| ------------------------------------- | ------------------------------------------------- |
+| `npm run build`                       | Compila shared, server y client                   |
+| `npm run typecheck`                   | TypeScript en todos los workspaces                |
+| `npm run lint`                        | ESLint                                            |
+| `npm run format` / `format:check`     | Prettier                                          |
+| `npm run migrate:up` / `migrate:down` | Aplica / revierte una migración (node-pg-migrate) |
+| `npm run migrate:create -- nombre`    | Crea una migración SQL nueva                      |
+
+## Migraciones
+
+Archivos `.sql` en `server/migrations/` con secciones `-- Up Migration` y `-- Down Migration`.
+La migración inicial solo habilita la extensión `citext` para comprobar el sistema.
+
+## Seguridad
+
+- `.env` y `.env.*` están en `.gitignore`; solo se versiona `.env.example`.
+- Las variables se validan con Zod al arrancar; los errores muestran nombres, nunca valores.
+- Las respuestas HTTP no incluyen detalles internos ni trazas.
