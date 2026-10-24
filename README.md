@@ -62,6 +62,20 @@ npm run test:watch -w server   # modo watch
 Vitest + Supertest en `server/`. Las pruebas no necesitan `.env` ni PostgreSQL: usan
 `createApp({ checkDatabase })` con una comprobación simulada y no abren puertos.
 
+### Pruebas de integración (con PostgreSQL)
+
+Usan una base **independiente** cuyo nombre debe terminar en `_test`. Crea la base una vez con un
+superusuario de PostgreSQL (el rol de la aplicación no tiene `CREATEDB`):
+
+```sql
+CREATE DATABASE dogapp_test OWNER dogapp;
+```
+
+Después crea `.env.test` en la raíz (ignorado por Git) con
+`TEST_DATABASE_URL=postgresql://USUARIO:CONTRASEÑA@localhost:5432/dogapp_test` y ejecuta
+`npm run test:int`. Las guardas rechazan cualquier base que no acabe en `_test` o que coincida con
+`DATABASE_URL`. `npm run migrate:up:test` aplica las migraciones solo en esa base.
+
 ## Migraciones
 
 Archivos `.sql` en `server/migrations/` con secciones `-- Up Migration` y `-- Down Migration`.

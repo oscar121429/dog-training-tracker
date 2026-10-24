@@ -27,17 +27,19 @@ Monorepo con npm workspaces, ESM en todo el proyecto.
 
 ## Comandos (raíz del repo)
 
-| Comando                               | Acción                                                 |
-| ------------------------------------- | ------------------------------------------------------ |
-| `npm run dev`                         | shared (watch) + API en :3000 + web en :5173           |
-| `npm run dev:server` / `dev:client`   | Solo API / solo web (proxy `/api` → `localhost:3000`)  |
-| `npm run build`                       | Compila shared, server y client                        |
-| `npm run typecheck`                   | TypeScript en todos los workspaces (incluye los tests) |
-| `npm test`                            | Vitest en `server` (una pasada)                        |
-| `npm run lint`                        | ESLint                                                 |
-| `npm run format` / `format:check`     | Prettier (escribe / solo comprueba)                    |
-| `npm run migrate:up` / `migrate:down` | Aplica / revierte una migración                        |
-| `npm run migrate:create -- nombre`    | Crea una migración SQL nueva                           |
+| Comando                                         | Acción                                                            |
+| ----------------------------------------------- | ----------------------------------------------------------------- |
+| `npm run dev`                                   | shared (watch) + API en :3000 + web en :5173                      |
+| `npm run dev:server` / `dev:client`             | Solo API / solo web (proxy `/api` → `localhost:3000`)             |
+| `npm run build`                                 | Compila shared, server y client                                   |
+| `npm run typecheck`                             | TypeScript en todos los workspaces (incluye los tests)            |
+| `npm test`                                      | Vitest en `server` (una pasada)                                   |
+| `npm run test:int`                              | Tests de integración, solo contra la BD `dogapp_test` (ver abajo) |
+| `npm run migrate:up:test` / `migrate:down:test` | Migraciones solo en la BD de pruebas (con guardas)                |
+| `npm run lint`                                  | ESLint                                                            |
+| `npm run format` / `format:check`               | Prettier (escribe / solo comprueba)                               |
+| `npm run migrate:up` / `migrate:down`           | Aplica / revierte una migración                                   |
+| `npm run migrate:create -- nombre`              | Crea una migración SQL nueva                                      |
 
 En `server/` también existe `npm run test:watch` y `npm run start` (`node dist/server.js`).
 
@@ -53,7 +55,8 @@ En `server/` también existe `npm run test:watch` y `npm run start` (`node dist/
   Una migración aplicada no se edita: se crea otra. Nunca `DROP ... CASCADE` en un `down`.
 - **Errores HTTP**: formato `{ "error": { "code", "message" } }`; nunca exponer trazas ni detalles
   internos al cliente (el detalle se registra en el servidor).
-- **Tests**: junto al código, `*.test.ts`. Sin base de datos real, sin `.env` y sin puertos: usa
+- **Tests**: junto al código. `*.test.ts` son unitarios (`npm test`); `*.int.test.ts` son de integración (`npm run test:int`) y solo se ejecutan contra una base cuyo nombre acaba en `_test`, definida en `TEST_DATABASE_URL` (`.env.test`, ignorado por Git). Nunca apuntes los tests a `dogapp_dev`.
+  Los unitarios no usan base de datos real, `.env` ni puertos: usan
   `createApp({ ...mocks })` con Supertest. Los tests quedan fuera de `dist` (`tsconfig.build.json`).
 - Estilo: Prettier (comillas simples, 100 columnas) y ESLint; ejecútalos, no los emules a mano.
 

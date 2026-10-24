@@ -19,12 +19,15 @@
     "build": "npm run build -w shared && npm run build -w server && npm run build -w client",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test -w server",
+    "test:int": "npm run test:int -w server",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "migrate:up": "npm run migrate:up -w server",
     "migrate:down": "npm run migrate:down -w server",
-    "migrate:create": "npm run migrate:create -w server --"
+    "migrate:create": "npm run migrate:create -w server --",
+    "migrate:up:test": "npm run migrate:up:test -w server",
+    "migrate:down:test": "npm run migrate:down:test -w server"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
