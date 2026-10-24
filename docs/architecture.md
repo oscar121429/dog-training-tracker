@@ -12,6 +12,10 @@
 - **Tailwind CSS v4** mediante el plugin oficial de Vite.
 - **Proxy de Vite** `/api` → `localhost:3000`: sin CORS en desarrollo y misma origen (cookies de sesión en la Fase 1).
 
+## Pruebas
+
+Vitest + Supertest en `server/` (ver `README.md`). Se prueba `createApp` con dependencias simuladas, sin BD real ni `.env`. `tsconfig.build.json` excluye los tests de `dist`, pero `typecheck` sí los comprueba.
+
 ## Pendiente para fases posteriores
 
-Pruebas automáticas (Vitest + Supertest), CI, autenticación y sesiones, modelo de datos definitivo.
+CI, autenticación y sesiones (con sus pruebas), modelo de datos definitivo. Ver `docs/roadmap.md`.

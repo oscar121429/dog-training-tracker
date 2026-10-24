@@ -14,7 +14,7 @@ Aplicación web multiusuario para el seguimiento del adiestramiento canino. Esta
 | `client/` | React + Vite + React Router + Tailwind CSS                    |
 | `server/` | Express + TypeScript + `pg`; migraciones SQL en `migrations/` |
 | `shared/` | Tipos y esquemas Zod compartidos (`@dog-training/shared`)     |
-| `docs/`   | Documentación técnica                                         |
+| `docs/`   | Documentación técnica y `roadmap.md` (plan de fases)          |
 
 ## Instalación
 
@@ -46,10 +46,21 @@ Comprobación: abre <http://localhost:5173> o `curl http://localhost:3000/api/he
 | ------------------------------------- | ------------------------------------------------- |
 | `npm run build`                       | Compila shared, server y client                   |
 | `npm run typecheck`                   | TypeScript en todos los workspaces                |
+| `npm test`                            | Pruebas del servidor (Vitest + Supertest)         |
 | `npm run lint`                        | ESLint                                            |
 | `npm run format` / `format:check`     | Prettier                                          |
 | `npm run migrate:up` / `migrate:down` | Aplica / revierte una migración (node-pg-migrate) |
 | `npm run migrate:create -- nombre`    | Crea una migración SQL nueva                      |
+
+## Pruebas
+
+```powershell
+npm test                       # una pasada (desde la raíz)
+npm run test:watch -w server   # modo watch
+```
+
+Vitest + Supertest en `server/`. Las pruebas no necesitan `.env` ni PostgreSQL: usan
+`createApp({ checkDatabase })` con una comprobación simulada y no abren puertos.
 
 ## Migraciones
 
