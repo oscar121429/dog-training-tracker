@@ -62,31 +62,37 @@ garantiza el aislamiento de datos entre usuarios.
 
 **Fuera de alcance**: mascotas, ejercicios y registros de entrenamiento.
 
-**Decisiones técnicas [PROPUESTA] (revisar antes de implementar)**
+**Decisiones técnicas [DECIDIDO] (acordadas el 2026-10-24; aún no implementadas)**
 
-1. **Sesiones server-side en PostgreSQL**: identificador aleatorio criptográficamente seguro; en la
-   BD se guarda solo su hash, no el valor de la cookie. Expiración absoluta y por inactividad.
-2. **Cookie** `HttpOnly`, `SameSite` (Lax o Strict, a decidir) y `Secure` en producción.
-3. **Argon2id** para contraseñas (librería y parámetros por decidir; se valorará `argon2` frente a
-   alternativas y su compatibilidad con Windows/Node 22+).
-4. **CSRF** adecuado al modelo de cookies: `SameSite` más token (doble envío o por sesión) en
-   peticiones que cambian estado, y comprobación de `Origin`.
-5. **Rate limiting** en registro e inicio de sesión (por IP y por cuenta), con almacén compartido si
-   hubiera más de una instancia.
-6. **Sin enumeración de usuarios**: mensajes y tiempos de respuesta equivalentes en login fallido,
-   registro y recuperación.
-7. **Autorización en el servidor**: toda consulta de datos de usuario filtra por el usuario de la
-   sesión; nunca se confía en identificadores enviados por el cliente.
-8. **Email con `citext`** (la extensión ya está habilitada) y restricción de unicidad.
-9. **Pruebas** que verifiquen que un usuario no puede leer ni modificar recursos de otro.
+1. **Sesiones propias en PostgreSQL**: identificador aleatorio de 32 bytes; en la BD se guarda solo
+   su hash SHA-256. Se genera un identificador nuevo en cada registro o login (anti-fijación) y el
+   logout borra la fila. Caducidad: **7 días de inactividad y 30 días de duración máxima**; sin
+   "recordarme".
+2. **Cookie** `HttpOnly`, `SameSite=Lax`, `Path=/`, y `Secure` (con prefijo `__Host-`) en producción.
+3. **Argon2id con `@node-rs/argon2`** (parámetros OWASP, con rehash al iniciar sesión si cambian).
+   Contraseña de 12 a 128 caracteres, sin reglas de composición, y **rechazo de contraseñas comunes
+   con una lista local**.
+4. **CSRF**: token aleatorio por sesión (guardado en la fila) enviado en la cabecera `X-CSRF-Token`
+   en las peticiones que cambian estado, más comprobación de `Origin`. Las rutas anónimas exigen
+   `Origin` permitido y `Content-Type: application/json`.
+5. **Orígenes permitidos**: `http://localhost:5173` en desarrollo y un origen explícito en producción.
+   Sin CORS; Helmet para las cabeceras de seguridad.
+6. **Rate limiting** con `express-rate-limit` y almacén **en memoria** (una sola instancia; pasar a
+   PostgreSQL en la Fase 6 si hace falta). Límites **por IP** y **por combinación correo/IP**, sin
+   bloqueo de cuentas. `TRUST_PROXY` desactivado por defecto y configurable al desplegar.
+7. **Registro con correo ya existente**: responde `409 EMAIL_TAKEN`. Se acepta que permite
+   enumerar cuentas (mitigado por el rate limiting) hasta que exista verificación por correo. El
+   **login** sí es genérico (`INVALID_CREDENTIALS`) y con tiempos equivalentes.
+8. **Usuario**: solo correo (`citext`, único) y contraseña; el nombre se añade después.
+9. **Registro de seguridad**: se registran fallos de login y límites alcanzados con un identificador
+   de correo con hash; nunca contraseñas ni hashes.
+10. **Autorización en el servidor**: el usuario sale siempre de la sesión; nunca de datos del cliente.
+11. **Interfaz mínima**: registro, login y una página protegida.
+12. **Pruebas de integración** contra una base independiente `dogapp_test` (ver "Pruebas
+    automáticas"), con guardas que impiden usar la base de desarrollo.
 
-**Decisiones pendientes [PENDIENTE]**
-
-- ¿Verificación de email? ¿Recuperación de contraseña? (requieren envío de correo)
-- Política de contraseñas (longitud mínima, lista de contraseñas filtradas).
-- Duración de sesiones y política "recordarme".
-- ¿Roles (p. ej. administrador) o solo usuarios iguales?
-- Bloqueo de cuenta tras intentos fallidos.
+**Fuera de alcance (no implementar)**: recuperación de contraseña, verificación por correo, roles
+administrativos y bloqueo de cuenta.
 
 **Criterios de aceptación**
 
@@ -224,5 +230,6 @@ seguridad sin hallazgos críticos abiertos.
 ## Pruebas automáticas
 
 Vitest y Supertest en `server/`. Las pruebas se ejecutan sin base de datos real ni `.env`
-(inyección de `checkDatabase`). La Fase 1 añadirá pruebas de autenticación, que necesitarán decidir
-cómo probar contra PostgreSQL (BD de prueba dedicada).
+(inyección de `checkDatabase`) con `npm test`. Los tests de integración (`*.int.test.ts`, `npm run
+test:int`) usan la base `dogapp_test`, con guardas que exigen un nombre acabado en `_test`, distinto de
+`DATABASE_URL`; las migraciones de prueba se aplican con `npm run migrate:up:test`.
