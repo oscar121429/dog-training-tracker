@@ -18,7 +18,7 @@ describe('base de datos de pruebas', () => {
   });
 
   afterAll(async () => {
-    await pool.end();
+    await pool?.end();
   });
 
   it('está conectada a una base cuyo nombre termina en _test', async () => {

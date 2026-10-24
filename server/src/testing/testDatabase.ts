@@ -30,6 +30,21 @@ const parseTarget = (url: string, variable: string): DatabaseTarget => {
   };
 };
 
+// URL de desarrollo contra la que se compara la de pruebas. Prioridad: DATABASE_URL de .env; si no
+// hay .env, la variable de entorno, salvo que sea idéntica a la de pruebas: en los workers de
+// Vitest la configuración sobrescribe DATABASE_URL con la URL de pruebas y compararla consigo
+// misma bloquearía siempre. Los otros casos peligrosos (que .env apunte a la base de pruebas, o
+// que la variable apunte a otra base) se siguen detectando.
+export const resolveDevelopmentUrl = (sources: {
+  fileValue: string | undefined;
+  envValue: string | undefined;
+  testUrl: string | undefined;
+}): string | undefined => {
+  if (sources.fileValue) return sources.fileValue;
+  if (sources.envValue && sources.envValue !== sources.testUrl) return sources.envValue;
+  return undefined;
+};
+
 export const isTestDatabaseName = (name: string): boolean => TEST_DATABASE_NAME.test(name);
 
 // Valida la URL de la base de pruebas antes de conectar. Devuelve la misma URL si es segura.

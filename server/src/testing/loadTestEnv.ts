@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
+import { resolveDevelopmentUrl } from './testDatabase.js';
 
 const rootDir = path.resolve(import.meta.dirname, '../../..');
 
@@ -17,7 +18,14 @@ const readEnvFile = (name: string): Record<string, string | undefined> => {
 export const readTestEnv = (): {
   testUrl: string | undefined;
   developmentUrl: string | undefined;
-} => ({
-  testUrl: process.env.TEST_DATABASE_URL ?? readEnvFile('.env.test').TEST_DATABASE_URL,
-  developmentUrl: readEnvFile('.env').DATABASE_URL ?? process.env.DATABASE_URL,
-});
+} => {
+  const testUrl = process.env.TEST_DATABASE_URL ?? readEnvFile('.env.test').TEST_DATABASE_URL;
+  return {
+    testUrl,
+    developmentUrl: resolveDevelopmentUrl({
+      fileValue: readEnvFile('.env').DATABASE_URL,
+      envValue: process.env.DATABASE_URL,
+      testUrl,
+    }),
+  };
+};
