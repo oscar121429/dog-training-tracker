@@ -98,8 +98,10 @@ garantiza el aislamiento de datos entre usuarios.
       índices, y `down` protegido (bloquea las tablas y no las borra si contienen filas). Probada solo en
       `dogapp_test`; **no aplicada en `dogapp_dev`**.
 - [x] Tests de integración del esquema (`usersSessionsSchema.int.test.ts`).
-- [ ] Hash de contraseñas (Argon2id) y lista de contraseñas comunes.
-- [ ] Repositorio y servicio de sesiones, cookie, middleware de autenticación y CSRF.
+- [x] Fundamentos sin HTTP (`server/src/auth/`): hash Argon2id, lista de contraseñas comunes,
+      identificador de sesión y token CSRF, y política de sesión (30 días / 7 días / 5 minutos).
+      Aún no están conectados a ninguna ruta; parámetros en `docs/architecture.md`.
+- [ ] Repositorios y servicio de autenticación, cookie, middleware de autenticación y CSRF.
 - [ ] Helmet, comprobación de `Origin` y rate limiting.
 - [ ] Endpoints de registro, login, sesión actual y logout.
 - [ ] Interfaz mínima (registro, login y página protegida).
