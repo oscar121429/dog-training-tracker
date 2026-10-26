@@ -101,7 +101,10 @@ garantiza el aislamiento de datos entre usuarios.
 - [x] Fundamentos sin HTTP (`server/src/auth/`): hash Argon2id, lista de contraseñas comunes,
       identificador de sesión y token CSRF, y política de sesión (30 días / 7 días / 5 minutos).
       Aún no están conectados a ninguna ruta; parámetros en `docs/architecture.md`.
-- [ ] Repositorios y servicio de autenticación, cookie, middleware de autenticación y CSRF.
+- [x] Repositorios de usuarios y sesiones y servicio de autenticación (`register`, `login`, `logout`,
+      `resolveSession`), con transacciones y caducidad por el reloj de PostgreSQL. Sin HTTP aún;
+      detalle en `docs/architecture.md`.
+- [ ] Cookie de sesión, middleware de autenticación y CSRF HTTP, y limpieza periódica de sesiones.
 - [ ] Helmet, comprobación de `Origin` y rate limiting.
 - [ ] Endpoints de registro, login, sesión actual y logout.
 - [ ] Interfaz mínima (registro, login y página protegida).
