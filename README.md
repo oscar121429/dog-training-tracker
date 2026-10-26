@@ -5,7 +5,8 @@ Aplicación web multiusuario para el seguimiento del adiestramiento canino. Esta
 ## Requisitos
 
 - Node.js >= 22 y npm
-- PostgreSQL (instalación nativa; probado con v18 en Windows 11)
+- PostgreSQL 13 o superior (usa `gen_random_uuid()` nativo; instalación nativa, probado con v18 en
+  Windows 11)
 
 ## Estructura
 
@@ -79,7 +80,11 @@ Después crea `.env.test` en la raíz (ignorado por Git) con
 ## Migraciones
 
 Archivos `.sql` en `server/migrations/` con secciones `-- Up Migration` y `-- Down Migration`.
-La migración inicial solo habilita la extensión `citext` para comprobar el sistema.
+Migraciones actuales:
+
+- `1700000000000_enable-citext`: habilita la extensión `citext` (correos sin distinguir mayúsculas).
+- `1793035573167_create-users-and-sessions`: tablas `users` y `sessions` de la Fase 1. Su `down`
+  se niega a eliminar las tablas si contienen filas.
 
 ## Seguridad
 

@@ -14,7 +14,7 @@ canino (mascotas, ejercicios y registros diarios de progreso).
 | Fase | Nombre                            | Estado                                           |
 | ---- | --------------------------------- | ------------------------------------------------ |
 | 0    | Cimientos                         | Completada y validada (falta prueba de BD caída) |
-| 1    | Autenticación y base multiusuario | Pendiente de revisión de decisiones              |
+| 1    | Autenticación y base multiusuario | En curso (esquemas Zod y migración de tablas)    |
 | 2    | Perfil y gestión de mascotas      | No iniciada                                      |
 | 3    | Catálogo de ejercicios            | No iniciada; hay decisiones pendientes           |
 | 4    | Registros de entrenamiento        | No iniciada; hay decisiones pendientes           |
@@ -62,7 +62,7 @@ garantiza el aislamiento de datos entre usuarios.
 
 **Fuera de alcance**: mascotas, ejercicios y registros de entrenamiento.
 
-**Decisiones técnicas [DECIDIDO] (acordadas el 2026-10-24; aún no implementadas)**
+**Decisiones técnicas [DECIDIDO] (acordadas el 2026-10-24; implementación en curso, ver "Avance")**
 
 1. **Sesiones propias en PostgreSQL**: identificador aleatorio de 32 bytes; en la BD se guarda solo
    su hash SHA-256. Se genera un identificador nuevo en cada registro o login (anti-fijación) y el
@@ -90,6 +90,24 @@ garantiza el aislamiento de datos entre usuarios.
 11. **Interfaz mínima**: registro, login y una página protegida.
 12. **Pruebas de integración** contra una base independiente `dogapp_test` (ver "Pruebas
     automáticas"), con guardas que impiden usar la base de desarrollo.
+
+**Avance**
+
+- [x] Esquemas Zod de registro y login en `shared/src/auth.ts` (con tests).
+- [x] Migración `create-users-and-sessions`: tablas `users` y `sessions` con sus restricciones e
+      índices, y `down` protegido (bloquea las tablas y no las borra si contienen filas). Probada solo en
+      `dogapp_test`; **no aplicada en `dogapp_dev`**.
+- [x] Tests de integración del esquema (`usersSessionsSchema.int.test.ts`).
+- [ ] Hash de contraseñas (Argon2id) y lista de contraseñas comunes.
+- [ ] Repositorio y servicio de sesiones, cookie, middleware de autenticación y CSRF.
+- [ ] Helmet, comprobación de `Origin` y rate limiting.
+- [ ] Endpoints de registro, login, sesión actual y logout.
+- [ ] Interfaz mínima (registro, login y página protegida).
+- [ ] Tests de autenticación y de aislamiento entre usuarios.
+
+Detalle de las tablas: `users.updated_at` lo mantiene la aplicación (sin trigger);
+`sessions.expires_at` es la caducidad absoluta (30 días) y la de inactividad (7 días) se calcula con
+`last_activity_at`.
 
 **Fuera de alcance (no implementar)**: recuperación de contraseña, verificación por correo, roles
 administrativos y bloqueo de cuenta.
