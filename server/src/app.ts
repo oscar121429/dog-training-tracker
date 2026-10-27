@@ -1,42 +1,68 @@
 import express, { type Express } from 'express';
 import type { AuthService } from './auth/authService.js';
 import type { HttpConfig } from './config/http.js';
+import type { EmailLogId } from './logging/emailLogId.js';
 import { createSecurityLogger, type SecurityLogger } from './logging/securityLog.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { noStore } from './middleware/noStore.js';
 import { createOriginCheck } from './middleware/originCheck.js';
+import {
+  DEFAULT_RATE_LIMITS,
+  createRateLimiters,
+  type RateLimitSettings,
+} from './middleware/rateLimit.js';
 import { createSecurityHeaders } from './middleware/securityHeaders.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
 
 export interface AppDependencies {
   checkDatabase: () => Promise<boolean>;
-  // Servicio de autenticación y configuración HTTP: obligatorios, para que un servidor mal compuesto
-  // no pueda arrancar sin las rutas de autenticación ni sin sus protecciones.
+  // Servicio de autenticación, configuración HTTP e identificador de correos para los logs:
+  // obligatorios, para que un servidor mal compuesto no pueda arrancar sin las rutas de autenticación
+  // ni sin sus protecciones.
   authService: AuthService;
   httpConfig: HttpConfig;
+  emailLogId: EmailLogId;
   // Por defecto escribe en la consola (lista blanca de campos; ver logging/securityLog.ts).
   securityLogger?: SecurityLogger;
+  // Por defecto, los límites aprobados (DEFAULT_RATE_LIMITS). Los tests los sustituyen.
+  rateLimits?: RateLimitSettings;
 }
 
 // No abre ningún puerto: permite probar la API con Supertest.
 export const createApp = (deps: AppDependencies): Express => {
   const app = express();
   const logger = deps.securityLogger ?? createSecurityLogger();
+  const limiters = createRateLimiters(deps.rateLimits ?? DEFAULT_RATE_LIMITS, {
+    logger,
+    emailLogId: deps.emailLogId,
+  });
 
   app.disable('x-powered-by');
+  // false (por defecto) o un número de saltos validado en env.ts. req.ip, que usan los límites y el
+  // log de seguridad, solo hace caso de X-Forwarded-For con un número de saltos configurado.
+  app.set('trust proxy', deps.httpConfig.trustProxy);
   app.use(createSecurityHeaders(deps.httpConfig));
 
   // Las respuestas de autenticación (también los errores) no se guardan en cachés.
   app.use('/api/auth', noStore);
   // Origin exacto en las peticiones que cambian estado, ANTES de procesar ningún cuerpo.
   app.use('/api', createOriginCheck(deps.httpConfig, logger));
+  // Límites por IP de registro y login, también antes de analizar el cuerpo (no lo necesitan).
+  app.post('/api/auth/register', limiters.registerIp);
+  app.post('/api/auth/login', limiters.loginIp);
   app.use(express.json({ limit: '100kb' }));
 
   app.use('/api/health', createHealthRouter(deps.checkDatabase));
   app.use(
     '/api/auth',
-    createAuthRouter({ authService: deps.authService, httpConfig: deps.httpConfig, logger }),
+    createAuthRouter({
+      authService: deps.authService,
+      httpConfig: deps.httpConfig,
+      logger,
+      emailLogId: deps.emailLogId,
+      loginEmailIpLimiter: limiters.loginEmailIp,
+    }),
   );
 
   app.use(notFoundHandler);

@@ -1,9 +1,16 @@
-// Registro de eventos de seguridad con LISTA BLANCA de campos.
+// Registro de eventos de seguridad con LISTA BLANCA de campos, por evento.
 //
-// Solo se pueden registrar los campos declarados en SecurityLogFields. No existe ningún parámetro por
-// el que pasar cuerpos, cabeceras, cookies, tokens, contraseñas ni hashes: aunque alguien lo
-// intentara, el objeto de entrada se descarta salvo estas claves y cada una se valida y trunca.
-// Cada evento es una línea JSON (los saltos de línea del contenido quedan escapados).
+// Solo se pueden registrar los campos declarados en SecurityLogFields y, además, cada evento admite
+// únicamente los campos de EVENT_FIELDS: un campo no previsto para ese evento se descarta aunque
+// sea válido (p. ej. la IP solo se registra en login_failed, rate_limited y csrf_rejected). No existe
+// ningún parámetro por el que pasar cuerpos, cabeceras, cookies, tokens, contraseñas ni hashes, y
+// cada valor se valida y trunca. Cada evento es una línea JSON (los saltos de línea del contenido
+// quedan escapados).
+//
+// Finalidad de la IP: detectar y analizar intentos de fuerza bruta, abuso y ataques CSRF. Es un dato
+// personal: solo se registra en esos tres eventos, no se usa para nada más y su retención debe
+// definirse (limitarla al tiempo necesario para la seguridad) antes de producción (Fase 6). La IP es
+// la que calcula Express (req.ip) según TRUST_PROXY; nunca se lee de cabeceras sin configuración.
 
 export type SecurityEvent =
   | 'origin_rejected'
@@ -11,7 +18,15 @@ export type SecurityEvent =
   | 'validation_failed'
   | 'register_email_taken'
   | 'register_password_too_common'
-  | 'register_succeeded';
+  | 'register_succeeded'
+  | 'login_succeeded'
+  | 'login_failed'
+  | 'logout_succeeded'
+  | 'csrf_rejected'
+  | 'rate_limited'
+  | 'session_revocation_failed'
+  | 'session_purged'
+  | 'session_purge_failed';
 
 const WARN_EVENTS: ReadonlySet<SecurityEvent> = new Set([
   'origin_rejected',
@@ -19,6 +34,11 @@ const WARN_EVENTS: ReadonlySet<SecurityEvent> = new Set([
   'validation_failed',
   'register_email_taken',
   'register_password_too_common',
+  'login_failed',
+  'csrf_rejected',
+  'rate_limited',
+  'session_revocation_failed',
+  'session_purge_failed',
 ]);
 
 export interface SecurityLogFields {
@@ -30,7 +50,39 @@ export interface SecurityLogFields {
   userId?: string;
   // Valor de la cabecera Origin recibida (no es secreto), truncado.
   origin?: string;
+  // IP del cliente según Express (req.ip). Solo en login_failed, rate_limited y csrf_rejected.
+  ip?: string;
+  // HMAC-SHA-256 truncado del correo (16 caracteres hexadecimales). Nunca el correo.
+  emailId?: string;
+  // Nombre del límite de peticiones que se agotó.
+  limiter?: string;
+  // Código del error (p. ej. el código de PostgreSQL o el nombre del error). Nunca su mensaje.
+  errorCode?: string;
+  // Número de filas afectadas en una operación de mantenimiento.
+  count?: number;
 }
+
+type FieldName = keyof SecurityLogFields;
+
+const COMMON_FIELDS: readonly FieldName[] = ['method', 'path', 'status'];
+
+// Campos admitidos por evento, además de los comunes.
+const EVENT_FIELDS: Record<SecurityEvent, readonly FieldName[]> = {
+  origin_rejected: ['origin'],
+  unsupported_media_type: [],
+  validation_failed: [],
+  register_email_taken: [],
+  register_password_too_common: [],
+  register_succeeded: ['userId'],
+  login_succeeded: ['userId'],
+  login_failed: ['ip', 'emailId'],
+  logout_succeeded: ['userId'],
+  csrf_rejected: ['ip', 'userId'],
+  rate_limited: ['ip', 'emailId', 'limiter'],
+  session_revocation_failed: ['errorCode'],
+  session_purged: ['count'],
+  session_purge_failed: ['errorCode'],
+};
 
 export interface SecurityLogger {
   log(event: SecurityEvent, fields?: SecurityLogFields): void;
@@ -45,25 +97,68 @@ const MAX_PATH_LENGTH = 200;
 const MAX_ORIGIN_LENGTH = 100;
 const METHOD_PATTERN = /^[A-Z]{3,10}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Solo caracteres de una dirección IPv4 o IPv6 (incluida la forma ::ffff:1.2.3.4).
+const IP_PATTERN = /^[0-9a-fA-F:.]{2,45}$/;
+const EMAIL_ID_PATTERN = /^[0-9a-f]{16}$/;
+const LIMITER_PATTERN = /^[a-z_]{1,40}$/;
+const ERROR_CODE_PATTERN = /^[A-Za-z0-9_.-]{1,40}$/;
 
 const defaultSink: SecurityLogSink = {
   info: (line) => console.log(line),
   warn: (line) => console.warn(line),
 };
 
-// Construye el objeto a registrar tomando SOLO las claves permitidas y validadas.
-const pickAllowedFields = (fields: SecurityLogFields): Record<string, string | number> => {
+const matches = (value: unknown, pattern: RegExp): value is string =>
+  typeof value === 'string' && pattern.test(value);
+
+// Valida y normaliza cada campo; devuelve undefined si no es aceptable.
+const sanitizeField = (name: FieldName, value: unknown): string | number | undefined => {
+  switch (name) {
+    case 'method':
+      return matches(value, METHOD_PATTERN) ? value : undefined;
+    case 'path':
+      return typeof value === 'string' ? value.slice(0, MAX_PATH_LENGTH) : undefined;
+    case 'origin':
+      return typeof value === 'string' ? value.slice(0, MAX_ORIGIN_LENGTH) : undefined;
+    case 'status':
+      return Number.isInteger(value) ? (value as number) : undefined;
+    case 'count':
+      return Number.isInteger(value) && (value as number) >= 0 ? (value as number) : undefined;
+    case 'userId':
+      return matches(value, UUID_PATTERN) ? value : undefined;
+    case 'ip':
+      return matches(value, IP_PATTERN) ? value : undefined;
+    case 'emailId':
+      return matches(value, EMAIL_ID_PATTERN) ? value : undefined;
+    case 'limiter':
+      return matches(value, LIMITER_PATTERN) ? value : undefined;
+    case 'errorCode':
+      return matches(value, ERROR_CODE_PATTERN) ? value : undefined;
+  }
+};
+
+// Construye el objeto a registrar tomando SOLO las claves permitidas para ese evento y validadas.
+const pickAllowedFields = (
+  event: SecurityEvent,
+  fields: SecurityLogFields,
+): Record<string, string | number> => {
   const picked: Record<string, string | number> = {};
-  if (typeof fields.method === 'string' && METHOD_PATTERN.test(fields.method)) {
-    picked.method = fields.method;
+  for (const name of [...COMMON_FIELDS, ...EVENT_FIELDS[event]]) {
+    const value = sanitizeField(name, fields[name]);
+    if (value !== undefined) picked[name] = value;
   }
-  if (typeof fields.path === 'string') picked.path = fields.path.slice(0, MAX_PATH_LENGTH);
-  if (Number.isInteger(fields.status)) picked.status = fields.status as number;
-  if (typeof fields.userId === 'string' && UUID_PATTERN.test(fields.userId)) {
-    picked.userId = fields.userId;
-  }
-  if (typeof fields.origin === 'string') picked.origin = fields.origin.slice(0, MAX_ORIGIN_LENGTH);
   return picked;
+};
+
+// Código seguro de un error para el log: el code de PostgreSQL u otro código textual del error o, en
+// su defecto, su nombre. Nunca el mensaje, que podría contener datos.
+export const errorCodeOf = (error: unknown): string => {
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    if (matches(code, ERROR_CODE_PATTERN)) return code;
+    if (matches(error.name, ERROR_CODE_PATTERN)) return error.name;
+  }
+  return 'unknown';
 };
 
 export const createSecurityLogger = (sink: SecurityLogSink = defaultSink): SecurityLogger => ({
@@ -73,7 +168,7 @@ export const createSecurityLogger = (sink: SecurityLogSink = defaultSink): Secur
       time: new Date().toISOString(),
       level,
       event,
-      ...pickAllowedFields(fields),
+      ...pickAllowedFields(event, fields),
     });
     try {
       sink[level](line);

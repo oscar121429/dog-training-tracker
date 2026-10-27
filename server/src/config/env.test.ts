@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_DEV_APP_ORIGIN, loadEnv } from './env.js';
+import { DEFAULT_DEV_APP_ORIGIN, LOG_HASH_KEY_MIN_LENGTH, loadEnv } from './env.js';
 
 const base = { DATABASE_URL: 'postgresql://usuario:clave@localhost:5432/base_de_pruebas' };
 
@@ -47,8 +47,12 @@ describe('loadEnv: APP_ORIGIN', () => {
       loadEnv({ ...base, NODE_ENV: 'production', APP_ORIGIN: 'http://app.example.com' }),
     ).toThrow(/APP_ORIGIN: debe usar https en producción/);
     expect(
-      loadEnv({ ...base, NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.com' })
-        .APP_ORIGIN,
+      loadEnv({
+        ...base,
+        NODE_ENV: 'production',
+        APP_ORIGIN: 'https://app.example.com',
+        LOG_HASH_KEY: 'k'.repeat(32),
+      }).APP_ORIGIN,
     ).toBe('https://app.example.com');
   });
 
@@ -75,5 +79,90 @@ describe('loadEnv: APP_ORIGIN', () => {
       PORT: 3000,
       DATABASE_URL: base.DATABASE_URL,
     });
+  });
+});
+
+describe('loadEnv: TRUST_PROXY', () => {
+  it('es false por defecto, también si se indica "false"', () => {
+    expect(loadEnv({ ...base }).TRUST_PROXY).toBe(false);
+    expect(loadEnv({ ...base, TRUST_PROXY: 'false' }).TRUST_PROXY).toBe(false);
+  });
+
+  it('admite un número de saltos de proxy de 1 a 10', () => {
+    for (let hops = 1; hops <= 10; hops += 1) {
+      expect(loadEnv({ ...base, TRUST_PROXY: String(hops) }).TRUST_PROXY).toBe(hops);
+    }
+  });
+
+  it.each([
+    'true',
+    'TRUE',
+    'True',
+    '0',
+    '11',
+    '100',
+    '-1',
+    '1.5',
+    '01',
+    ' 1',
+    '1 ',
+    '',
+    'si',
+    'loopback',
+    '1,2',
+  ])('rechaza %j (solo "false" o un número de saltos entre 1 y 10)', (value) => {
+    expect(() => loadEnv({ ...base, TRUST_PROXY: value })).toThrow(/TRUST_PROXY/);
+  });
+
+  it('el mensaje de error nombra la variable pero no repite el valor', () => {
+    let message = '';
+    try {
+      loadEnv({ ...base, TRUST_PROXY: 'valor-raro-xyz' });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain('TRUST_PROXY');
+    expect(message).not.toContain('valor-raro-xyz');
+  });
+});
+
+describe('loadEnv: LOG_HASH_KEY', () => {
+  const key = 'k'.repeat(LOG_HASH_KEY_MIN_LENGTH);
+
+  it('acepta una clave de al menos 32 caracteres y la conserva', () => {
+    expect(loadEnv({ ...base, LOG_HASH_KEY: key }).LOG_HASH_KEY).toBe(key);
+    const long = 'a'.repeat(100);
+    expect(loadEnv({ ...base, LOG_HASH_KEY: long }).LOG_HASH_KEY).toBe(long);
+  });
+
+  it('fuera de producción, sin clave genera una efímera de 64 caracteres hexadecimales, distinta cada vez', () => {
+    const first = loadEnv({ ...base }).LOG_HASH_KEY;
+    const second = loadEnv({ ...base, NODE_ENV: 'test' }).LOG_HASH_KEY;
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    expect(second).toMatch(/^[0-9a-f]{64}$/);
+    expect(first).not.toBe(second);
+  });
+
+  it('rechaza una clave demasiado corta, también la vacía', () => {
+    expect(() => loadEnv({ ...base, LOG_HASH_KEY: 'k'.repeat(31) })).toThrow(/LOG_HASH_KEY/);
+    expect(() => loadEnv({ ...base, LOG_HASH_KEY: '' })).toThrow(/LOG_HASH_KEY/);
+  });
+
+  it('es obligatoria en producción', () => {
+    const production = { ...base, NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.com' };
+    expect(() => loadEnv(production)).toThrow(/LOG_HASH_KEY: es obligatoria en producción/);
+    expect(loadEnv({ ...production, LOG_HASH_KEY: key }).LOG_HASH_KEY).toBe(key);
+  });
+
+  it('los mensajes de error nunca muestran el valor de la clave', () => {
+    const shortSecret = 'clave-secreta-corta';
+    let message = '';
+    try {
+      loadEnv({ ...base, LOG_HASH_KEY: shortSecret });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain('LOG_HASH_KEY');
+    expect(message).not.toContain(shortSecret);
   });
 });

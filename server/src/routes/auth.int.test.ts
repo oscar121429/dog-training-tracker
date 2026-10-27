@@ -224,7 +224,7 @@ describe('POST /api/auth/register con PostgreSQL de pruebas', () => {
     expect(await count('sessions')).toBe(2);
   });
 
-  it('una cookie previa del cliente no se reutiliza: se emite un identificador nuevo', async () => {
+  it('una cookie previa del cliente no se reutiliza: se emite un identificador nuevo y la anterior se revoca', async () => {
     const first = await register({ email: 'ana@example.com', password: PASSWORD });
     const oldCookie = cookieOf(first).value;
 
@@ -237,8 +237,10 @@ describe('POST /api/auth/register con PostgreSQL de pruebas', () => {
     const newCookie = cookieOf(second).value;
     expect(newCookie).not.toBe(oldCookie);
     expect((await service.resolveSession(newCookie))?.user.email).toBe('luis@example.com');
-    // La sesión anterior sigue siendo de su usuario y no se ha fusionado con la nueva.
-    expect((await service.resolveSession(oldCookie))?.user.email).toBe('ana@example.com');
+    // La sesión anterior se revoca (decisión de la Etapa 4: tras un registro o login correcto se
+    // revoca la sesión que traiga la petición) y no se fusiona con la nueva.
+    expect(await service.resolveSession(oldCookie)).toBeNull();
+    expect(await rows('SELECT 1 FROM sessions')).toHaveLength(1);
   });
 
   it('un fallo de la base de datos: 500 genérico, sin cookie y sin detalles', async () => {

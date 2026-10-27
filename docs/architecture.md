@@ -84,13 +84,14 @@ Sin Express, cookies ni CSRF HTTP; la capa HTTP llegará en etapas posteriores.
   - El identificador de sesión en claro solo sale del servicio al crear la sesión (registro y login).
 - `postgresAuthService.ts` compone el servicio con los repositorios reales de PostgreSQL.
 
-## Autenticación: capa HTTP del registro (Fase 1, Etapa 3)
+## Autenticación: capa HTTP (Fase 1, Etapas 3 y 4)
 
-Implementado: `POST /api/auth/register`. Todavía no existen login, sesión actual, logout ni rutas
-privadas.
+Implementado: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` y
+`POST /api/auth/logout`. Todavía no hay rutas de negocio privadas ni interfaz.
 
-- **Orden de middleware** en `createApp` (de fuera hacia dentro): Helmet → `Cache-Control: no-store`
-  en `/api/auth` → comprobación de `Origin` en `/api` → `express.json` (límite de 100 kB) → rutas. La
+- **Orden de middleware** en `createApp` (de fuera hacia dentro): `trust proxy` → Helmet →
+  `Cache-Control: no-store` en `/api/auth` → comprobación de `Origin` en `/api` → límites por IP de
+  registro y login → `express.json` (límite de 100 kB) → rutas. La
   comprobación de `Origin` va antes del parser: una petición de otro origen recibe 403 aunque su
   cuerpo sea inválido o enorme. `authService` y `httpConfig` son obligatorios en `createApp`.
 - **Configuración**: `APP_ORIGIN` (origen exacto; por defecto `http://localhost:5173` en desarrollo;
@@ -129,23 +130,124 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
   No se escribe si el identificador no es válido o la sesión ya caducó. En `localhost` las cookies no
   se aíslan por puerto.
 - **CSRF**, dos clases de ruta:
-  1. _Anónimas que crean sesión_ (registro; login en la siguiente etapa): `Origin` exacto,
+  1. _Anónimas que crean sesión_ (registro y login): `Origin` exacto,
      `Content-Type: application/json`, `SameSite=Lax` y ausencia de CORS. Un formulario entre sitios
      solo puede enviar urlencoded/multipart/text-plain (415) y un `fetch` entre orígenes con JSON exige
      un preflight que fallaría sin cabeceras CORS.
   2. _Autenticadas que cambian estado_ (logout y las futuras de datos): además de `Origin`, token CSRF
      ligado a la sesión en la cabecera `X-CSRF-Token`, comparado en tiempo constante
      (`csrfTokensMatch`). El cliente lo recibe en las respuestas de registro/login y de
-     `GET /api/auth/session` y lo guarda en memoria. **Aún no implementado.**
+     `GET /api/auth/session` y lo guarda en memoria. Implementado en `requireCsrf`, que va después de
+     `requireAuth`.
      `Origin` por sí solo no basta para la clase 2: puede faltar o ser `null` y no distingue aplicaciones
      del mismo sitio con otro puerto si `APP_ORIGIN` estuviera mal configurado.
 - **Registro de seguridad** (`logging/securityLog.ts`): una línea JSON por evento con lista blanca de
-  campos (evento, método, ruta sin consulta, estado, `userId` UUID y `Origin` truncado). No admite
-  cuerpos, cabeceras, cookies, tokens, contraseñas, hashes ni correos. Los errores 500 registran solo
-  el mensaje del error, nunca el cuerpo de la petición.
-- **Limitación: no desplegar públicamente.** No hay rate limiting y cada registro cuesta unos 80 ms de
-  CPU y 64 MiB (el pool de hilos de libuv limita a 4 los hashes simultáneos, pero la cola puede
-  saturarse). Tampoco se han revisado las protecciones de producción (Fase 6).
+  campos **por evento**: método, ruta sin consulta y estado en todos; `userId` (UUID), `Origin`
+  truncado, `ip`, `emailId`, `limiter`, `errorCode` y `count` solo en los eventos que los
+  necesitan, y cada valor se valida. No admite cuerpos, cabeceras, cookies, tokens, contraseñas,
+  hashes ni correos. Los errores 500 registran solo el mensaje del error, nunca el cuerpo de la
+  petición.
+  - **IP**: solo en `login_failed`, `rate_limited` y `csrf_rejected`. Finalidad: detectar y
+    analizar fuerza bruta, abuso y ataques CSRF; no se usa para nada más. Es un dato personal: su
+    retención debe limitarse al tiempo necesario para la seguridad y definirse antes de producción
+    (Fase 6). Es la IP que calcula Express (`req.ip`), nunca se lee de cabeceras de proxy sin
+    `TRUST_PROXY` configurado.
+  - **Correo**: nunca en claro. `emailId` es el HMAC-SHA-256 del correo normalizado con
+    `LOG_HASH_KEY`, truncado a 16 caracteres hexadecimales; permite correlacionar intentos contra un
+    mismo correo, y sin la clave no se revierte con un diccionario. Cambiar la clave cambia todos los
+    identificadores.
+  - Eventos: `origin_rejected`, `unsupported_media_type`, `validation_failed`,
+    `register_email_taken`, `register_password_too_common`, `register_succeeded`,
+    `login_succeeded`, `login_failed`, `logout_succeeded`, `csrf_rejected`, `rate_limited`,
+    `session_revocation_failed`, `session_purged` y `session_purge_failed`.
+
+### Etapa 4: sesión, login, logout, límites y limpieza
+
+- **Rutas**:
+
+  | Ruta                      | Acceso                | Protecciones                                          |
+  | ------------------------- | --------------------- | ----------------------------------------------------- |
+  | `GET /api/health`         | Pública               | —                                                     |
+  | `POST /api/auth/register` | Pública (crea sesión) | `Origin`, límite por IP, JSON, Zod                    |
+  | `POST /api/auth/login`    | Pública (crea sesión) | `Origin`, límites por IP y por correo + IP, JSON, Zod |
+  | `GET /api/auth/session`   | Sesión válida         | `requireAuth` (método seguro: sin CSRF)               |
+  | `POST /api/auth/logout`   | Sesión válida         | `Origin`, `requireAuth`, `requireCsrf`                |
+
+- **Lectura de la cookie** (`http/requestCookies.ts`): solo el nombre exacto del entorno
+  (`dogapp_sid` o `__Host-dogapp_sid`); la cookie del otro entorno y los nombres parecidos se
+  ignoran. Dos o más cookies con ese nombre, o un valor que no sea un identificador canónico de
+  43 caracteres base64url, se tratan como inválidas (no se elige ninguna). Resultado: `absent`,
+  `invalid` o `present`.
+- **`requireAuth`**: sin cookie → 401 sin consultar la base de datos. Cookie inválida o sesión
+  inexistente, caducada (30 días), inactiva (7 días) o revocada → 401 `UNAUTHENTICATED` indistinguible
+  y se ordena borrar la cookie. Un fallo de infraestructura es un 500 genérico y no toca la cookie. El
+  contexto (`res.locals.auth`) lleva usuario, token CSRF y caducidad, nunca el identificador de sesión.
+- **`requireCsrf`**: ausente, vacío, repetido o incorrecto → 403 `CSRF_INVALID` y se registra
+  `csrf_rejected` (con IP y usuario, sin tokens). Una petición sin sesión recibe 401 antes que 403.
+- **Login**: 200 con `{ user, csrfToken }` y cookie nueva (identificador y token nuevos en cada login),
+  o 401 `INVALID_CREDENTIALS` con el mismo cuerpo y cabeceras para cuenta inexistente y contraseña
+  incorrecta (el servicio verifica contra el hash señuelo). Rehash de hashes antiguos tras el éxito.
+- **`GET /api/auth/session`**: 200 con `{ user, csrfToken }` o 401 `UNAUTHENTICATED`. Puede
+  actualizar `last_activity_at` (como máximo cada 5 minutos).
+- **Logout**: borra la fila de la sesión y, solo si se confirmó, borra la cookie y responde 204. Si
+  falla la base de datos: 500 genérico y la cookie **se conserva** (el cliente no debe creer que cerró
+  sesión cuando sigue viva en el servidor; puede reintentar). Sin sesión válida: 401 y se borra la
+  cookie obsoleta.
+- **Revocación de la sesión previa**: tras un registro o login **correcto**, si la petición traía una
+  cookie bien formada, se revoca esa sesión. Es de mejor esfuerzo y se ejecuta **después** de crear la
+  sesión nueva (ya confirmada): si falla, la operación sigue siendo un éxito (devolver 500 sería
+  ambiguo porque la cuenta y la sesión nuevas ya existen), se registra `session_revocation_failed`
+  con el código del error, y la sesión anterior, del propio cliente, caduca por sí sola. Nunca se
+  revoca con un login o registro fallido ni antes de tener credenciales válidas. No requirió cambios
+  en el servicio ni en sus transacciones; una revocación atómica con la creación sería posible dentro
+  de una transacción del servicio, pero hoy no compensa el cambio.
+- **Rate limiting** (`middleware/rateLimit.ts`, `express-rate-limit`): 5 registros/hora por IP; 10
+  peticiones de login/15 min por IP; 5 **fallos** de login/15 min por correo + IP (un login correcto no
+  consume cupo). 429 genérico `RATE_LIMITED` con `Retry-After` y cabeceras `RateLimit` /
+  `RateLimit-Policy`. Los límites por IP van antes de analizar el cuerpo; las IPv6 se agrupan por
+  subred. Las peticiones rechazadas por `Origin` no consumen cupo.
+  - **Limitaciones**: el almacén es en memoria y por proceso (se vacía al reiniciar y no se comparte
+    entre instancias: con varias instancias hará falta un almacén compartido); un cliente abusivo
+    bloquea a quien comparta su IP; no hay bloqueo de cuentas. Por sí solo no constituye una solución
+    de producción completa.
+- **`TRUST_PROXY`**: `false` por defecto (se usa la IP de la conexión y se ignora
+  `X-Forwarded-For`). Solo se admite `false` o un número de saltos de 1 a 10; `true` se rechaza
+  porque permitiría falsificar la IP y eludir los límites. El número debe ser EXACTAMENTE el de proxies
+  de confianza de la infraestructura real: de menos, todos compartirán la IP del proxy; de más, un
+  cliente podrá falsificar la suya.
+- **`LOG_HASH_KEY`**: mínimo 32 caracteres; obligatoria en producción; en desarrollo y pruebas, si
+  falta, se genera una clave aleatoria efímera por proceso. Nunca se imprime ni se registra.
+- **Limpieza periódica** (`auth/sessionPurge.ts`): `purgeExpired` al arrancar y cada hora. El
+  temporizador es `unref` (no mantiene vivo el proceso), no hay dos ejecuciones simultáneas, `stop()`
+  espera a la ejecución en curso antes de cerrar el pool y un fallo se registra (solo el código del
+  error) sin tumbar el proceso.
+- **Limitación: no desplegar públicamente.** Aunque ya hay límites, la API no está lista para
+  producción: faltan el almacén compartido (si hay varias instancias), la configuración de proxy real,
+  la retención de logs con IP, copias de seguridad, TLS y la revisión de seguridad de la Fase 6. Cada
+  registro o login cuesta unos 80 ms de CPU y 64 MiB (el pool de hilos de libuv limita a 4 los hashes
+  simultáneos).
+
+## Verificación de cuentas por correo (diseño previsto, Etapa 5; sin implementar)
+
+El modelo actual (`users`: `id`, `email`, `password_hash`, fechas) **no tiene estado de
+verificación**. Incorporarla es una ampliación aditiva, sin rehacer el registro ni el login:
+
+- **Migración** (una sola, nueva; las migraciones aplicadas no se editan): `users.email_verified_at
+timestamptz NULL` (nulo = no verificada) y una tabla de tokens de verificación con el SHA-256 del
+  token (`bytea`, clave primaria), `user_id` con `ON DELETE CASCADE`, el correo a verificar,
+  `created_at`, `expires_at` y `consumed_at`. Un solo token activo por usuario, de un único uso y
+  con caducidad corta; el token son 32 bytes aleatorios y en la base de datos solo se guarda su hash.
+  La verificación se hará con `POST` (no `GET`) para que los previsualizadores de enlaces no la
+  consuman.
+- **Cuándo**: como Etapa 5, justo después de esta y **antes de la primera función privada (Fase 2)**.
+- **Qué cambia entonces**: la consulta de sesión y los DTO incorporan `emailVerified` (campo nuevo);
+  el registro dejará de revelar si un correo existe (hoy responde 409, aceptado hasta entonces) y
+  avisará por correo; hará falta un proveedor de envío (decisión pendiente, Fase 6) y, en desarrollo,
+  un transporte que escriba en consola.
+- **Garantía de acceso**: una cuenta no verificada podrá iniciar sesión y consultar su estado, pero
+  **no acceder a funciones privadas**. Las rutas privadas se montarán con una única cadena
+  (`requireAuth` → `requireCsrf` → `requireVerified`), de modo que añadir la última guarda sea
+  tocar un solo sitio, con un test de que ninguna ruta privada se monta sin ella.
 
 ## Pendiente para fases posteriores
 

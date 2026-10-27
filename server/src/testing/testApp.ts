@@ -1,10 +1,24 @@
 import type { AppDependencies } from '../app.js';
 import type { AuthService } from '../auth/authService.js';
 import { buildHttpConfig } from '../config/http.js';
+import { createEmailLogId } from '../logging/emailLogId.js';
 
 // Origen y configuración HTTP de desarrollo para las pruebas.
 export const TEST_APP_ORIGIN = 'http://localhost:5173';
 export const testHttpConfig = buildHttpConfig({ APP_ORIGIN: TEST_APP_ORIGIN });
+
+// Clave de pruebas para el HMAC de los correos (no es un secreto real).
+export const TEST_LOG_HASH_KEY = 't'.repeat(32);
+export const testEmailLogId = createEmailLogId(TEST_LOG_HASH_KEY);
+
+// Límites tan altos que no interfieren con pruebas que no tratan del rate limiting. Las pruebas del
+// rate limiting pasan sus propios límites.
+const WINDOW_MS = 60 * 60 * 1000;
+export const unlimitedRateLimits = {
+  registerPerIp: { windowMs: WINDOW_MS, limit: 100_000 },
+  loginPerIp: { windowMs: WINDOW_MS, limit: 100_000 },
+  loginFailuresPerEmailIp: { windowMs: WINDOW_MS, limit: 100_000 },
+};
 
 // Servicio de autenticación para pruebas que no lo usan: cualquier uso inesperado falla de forma
 // visible en lugar de devolver datos inventados.
@@ -21,5 +35,7 @@ export const testAppDeps = (
 ): AppDependencies => ({
   authService: createUnusedAuthService(),
   httpConfig: testHttpConfig,
+  emailLogId: testEmailLogId,
+  rateLimits: unlimitedRateLimits,
   ...overrides,
 });

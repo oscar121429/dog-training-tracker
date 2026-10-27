@@ -395,22 +395,23 @@ describe('POST /api/auth/register: protecciones previas al servicio', () => {
     expect(badOriginAndJson.status).toBe(403);
   });
 
-  it('otros métodos y rutas bajo /api/auth: 404 (no hay login, sesión actual ni logout)', async () => {
+  it('otros métodos y rutas bajo /api/auth que no existen: 404', async () => {
     const { app } = setup();
-    const get = await request(app).get(REGISTER);
-    const login = await request(app)
-      .post('/api/auth/login')
+    const getRegister = await request(app).get(REGISTER);
+    const unknownPost = await request(app)
+      .post('/api/auth/no-existe')
       .set('Origin', TEST_APP_ORIGIN)
       .set('Content-Type', 'application/json')
-      .send(JSON.stringify(validBody));
-    const session = await request(app).get('/api/auth/session');
-    const logout = await request(app)
-      .post('/api/auth/logout')
+      .send('{}');
+    const unknownGet = await request(app).get('/api/auth/no-existe');
+    // Rutas de la Etapa 5 (verificación por correo): todavía no existen.
+    const verify = await request(app)
+      .post('/api/auth/verify-email')
       .set('Origin', TEST_APP_ORIGIN)
       .set('Content-Type', 'application/json')
       .send('{}');
 
-    for (const response of [get, login, session, logout]) {
+    for (const response of [getRegister, unknownPost, unknownGet, verify]) {
       expect(response.status).toBe(404);
       expect(response.body.error.code).toBe('NOT_FOUND');
     }

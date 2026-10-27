@@ -61,13 +61,20 @@ export const authUserSchema = z.strictObject({
   email: z.string().min(1),
 });
 
-// Respuesta de POST /api/auth/register (201). El identificador de sesión NO viaja en el cuerpo: solo
-// en la cookie HttpOnly. csrfToken es el token que el cliente enviará en X-CSRF-Token en las
-// peticiones autenticadas que cambian estado.
-export const registerResponseSchema = z.strictObject({
+// Respuesta de las rutas que devuelven una sesión: POST /api/auth/register (201), POST
+// /api/auth/login (200) y GET /api/auth/session (200). El identificador de sesión NO viaja en el
+// cuerpo: solo en la cookie HttpOnly. csrfToken es el token que el cliente enviará en X-CSRF-Token en
+// las peticiones autenticadas que cambian estado (se guarda en memoria, no en localStorage).
+export const authSessionResponseSchema = z.strictObject({
   user: authUserSchema,
   csrfToken: z.string().min(1),
 });
 
+// Mismo contenido para el registro y el login (alias para que cada ruta tenga un nombre propio).
+export const registerResponseSchema = authSessionResponseSchema;
+export const loginResponseSchema = authSessionResponseSchema;
+
 export type AuthUser = z.infer<typeof authUserSchema>;
-export type RegisterResponse = z.infer<typeof registerResponseSchema>;
+export type AuthSessionResponse = z.infer<typeof authSessionResponseSchema>;
+export type RegisterResponse = AuthSessionResponse;
+export type LoginResponse = AuthSessionResponse;

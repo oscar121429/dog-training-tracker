@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 
@@ -14,6 +15,13 @@ export const loadDotEnvFile = (): void => {
 
 // Origen por defecto de la web en desarrollo (servidor de Vite).
 export const DEFAULT_DEV_APP_ORIGIN = 'http://localhost:5173';
+
+// Longitud mínima de la clave del HMAC con el que se identifican los correos en los logs.
+export const LOG_HASH_KEY_MIN_LENGTH = 32;
+
+// TRUST_PROXY: solo "false" o un número de saltos de proxy (1 a 10). Se rechaza "true", que haría
+// confiar en cualquier cabecera X-Forwarded-For y permitiría falsificar la IP para eludir los límites.
+const TRUST_PROXY_HOPS = /^([1-9]|10)$/;
 
 // Un origen "exacto": esquema + host (+ puerto), sin ruta, barra final, credenciales ni consulta, y
 // escrito tal como lo envía el navegador en la cabecera Origin (esquema y host en minúsculas).
@@ -37,9 +45,38 @@ const envSchema = z
         message: 'debe empezar por postgresql://',
       }),
     APP_ORIGIN: z.string().min(1).optional(),
+    TRUST_PROXY: z.string().optional(),
+    LOG_HASH_KEY: z.string().optional(),
   })
   .superRefine((env, context) => {
     // Los mensajes nunca incluyen el valor de la variable.
+    if (
+      env.TRUST_PROXY !== undefined &&
+      env.TRUST_PROXY !== 'false' &&
+      !TRUST_PROXY_HOPS.test(env.TRUST_PROXY)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['TRUST_PROXY'],
+        message:
+          'debe ser "false" o el número de saltos de proxy de confianza (1 a 10); no se admite "true"',
+      });
+    }
+    if (env.LOG_HASH_KEY === undefined) {
+      if (env.NODE_ENV === 'production') {
+        context.addIssue({
+          code: 'custom',
+          path: ['LOG_HASH_KEY'],
+          message: 'es obligatoria en producción',
+        });
+      }
+    } else if (env.LOG_HASH_KEY.length < LOG_HASH_KEY_MIN_LENGTH) {
+      context.addIssue({
+        code: 'custom',
+        path: ['LOG_HASH_KEY'],
+        message: `debe tener al menos ${LOG_HASH_KEY_MIN_LENGTH} caracteres`,
+      });
+    }
     if (env.APP_ORIGIN === undefined) {
       if (env.NODE_ENV === 'production') {
         context.addIssue({
@@ -65,7 +102,18 @@ const envSchema = z
       });
     }
   })
-  .transform((env) => ({ ...env, APP_ORIGIN: env.APP_ORIGIN ?? DEFAULT_DEV_APP_ORIGIN }));
+  .transform((env) => ({
+    ...env,
+    APP_ORIGIN: env.APP_ORIGIN ?? DEFAULT_DEV_APP_ORIGIN,
+    // false (por defecto) o el número de saltos que Express debe considerar de confianza.
+    TRUST_PROXY:
+      env.TRUST_PROXY === undefined || env.TRUST_PROXY === 'false'
+        ? (false as const)
+        : Number(env.TRUST_PROXY),
+    // Sin clave (solo se permite fuera de producción) se usa una efímera por proceso: los
+    // identificadores de correo de los logs no se podrán correlacionar entre reinicios.
+    LOG_HASH_KEY: env.LOG_HASH_KEY ?? randomBytes(32).toString('hex'),
+  }));
 
 export type Env = z.infer<typeof envSchema>;
 

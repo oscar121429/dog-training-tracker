@@ -5,6 +5,7 @@ describe('buildHttpConfig', () => {
   it('en desarrollo (http): cookie dogapp_sid, sin Secure y sin prefijo __Host-', () => {
     expect(buildHttpConfig({ APP_ORIGIN: 'http://localhost:5173' })).toEqual({
       appOrigin: 'http://localhost:5173',
+      trustProxy: false,
       sessionCookie: { name: 'dogapp_sid', secure: false },
     });
   });
@@ -12,6 +13,7 @@ describe('buildHttpConfig', () => {
   it('con una web https: cookie __Host-dogapp_sid y Secure', () => {
     expect(buildHttpConfig({ APP_ORIGIN: 'https://app.example.com' })).toEqual({
       appOrigin: 'https://app.example.com',
+      trustProxy: false,
       sessionCookie: { name: '__Host-dogapp_sid', secure: true },
     });
   });
@@ -21,6 +23,16 @@ describe('buildHttpConfig', () => {
       const { sessionCookie } = buildHttpConfig({ APP_ORIGIN: origin });
       expect(sessionCookie.name.startsWith('__Host-')).toBe(sessionCookie.secure);
     }
+  });
+
+  it('trustProxy es false por defecto y admite un número de saltos', () => {
+    expect(buildHttpConfig({ APP_ORIGIN: 'http://localhost:5173' }).trustProxy).toBe(false);
+    expect(
+      buildHttpConfig({ APP_ORIGIN: 'http://localhost:5173', TRUST_PROXY: false }).trustProxy,
+    ).toBe(false);
+    expect(
+      buildHttpConfig({ APP_ORIGIN: 'http://localhost:5173', TRUST_PROXY: 2 }).trustProxy,
+    ).toBe(2);
   });
 
   it('exporta los nombres acordados', () => {

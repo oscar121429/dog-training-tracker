@@ -69,7 +69,8 @@ garantiza el aislamiento de datos entre usuarios.
    logout borra la fila. Caducidad: **7 días de inactividad y 30 días de duración máxima**; sin
    "recordarme".
 2. **Cookie** `HttpOnly`, `SameSite=Lax`, `Path=/`, y `Secure` (con prefijo `__Host-`) en producción.
-3. **Argon2id con `@node-rs/argon2`** (parámetros OWASP, con rehash al iniciar sesión si cambian).
+3. **Argon2id con `@node-rs/argon2`** (parámetros más exigentes que el mínimo de OWASP, ver
+   `docs/architecture.md`; con rehash al iniciar sesión si cambian).
    Contraseña de 12 a 128 caracteres, sin reglas de composición, y **rechazo de contraseñas comunes
    con una lista local**.
 4. **CSRF**: token aleatorio por sesión (guardado en la fila) enviado en la cabecera `X-CSRF-Token`
@@ -112,13 +113,31 @@ garantiza el aislamiento de datos entre usuarios.
 - [x] `POST /api/auth/register` (201 con cookie; 409 correo duplicado; 400 contraseña común o
       cuerpo inválido; 403 `Origin`; 415 tipo de contenido; 500 genérico), con tests unitarios y de
       integración.
-- [ ] Lectura de la cookie y middleware de autenticación, token CSRF (`X-CSRF-Token`) en las rutas
-      autenticadas que cambian estado, y limpieza periódica de sesiones.
-- [ ] Rate limiting (y `TRUST_PROXY`). **Sin él la API no debe desplegarse públicamente.**
-- [ ] Login, sesión actual (`GET /api/auth/session`) y logout, con el registro de fallos de login
-      (`LOG_HASH_KEY`).
+- [x] Autenticación HTTP completa (Etapa 4): lectura estricta de la cookie (rechaza duplicadas,
+      malformadas, no canónicas y la del otro entorno), `requireAuth`, `requireCsrf` (`X-CSRF-Token`
+      comparado en tiempo constante, además de `Origin` exacto), `POST /api/auth/login` (respuesta
+      idéntica para cuenta inexistente y contraseña incorrecta), `GET /api/auth/session`,
+      `POST /api/auth/logout` y revocación de la sesión previa del navegador al registrarse o iniciar
+      sesión. Con tests unitarios y de integración.
+- [x] Rate limiting en memoria: 5 registros/hora por IP, 10 peticiones de login/15 min por IP y 5
+      fallos/15 min por correo + IP (429 genérico con `Retry-After` y cabeceras estándar), y
+      `TRUST_PROXY` (`false` por defecto; solo `false` o un número de saltos de 1 a 10).
+      **Limitaciones:** el almacén es por proceso y se vacía al reiniciar; antes de ejecutar varias
+      instancias hará falta un almacén compartido. Por sí solo no es una solución de producción completa.
+- [x] Registro de seguridad de fallos de autenticación con `LOG_HASH_KEY` (HMAC-SHA-256 del correo,
+      16 caracteres hexadecimales; obligatoria en producción, efímera en desarrollo y pruebas). La IP
+      solo se registra en `login_failed`, `rate_limited` y `csrf_rejected`.
+- [x] Limpieza periódica de sesiones caducadas (cada hora y al arrancar; temporizador `unref`, parado
+      al cerrar el servidor, un fallo no tumba el proceso).
+- [x] Tests de autenticación y de aislamiento entre usuarios y sesiones (cookies, CSRF cruzado,
+      revocación). El aislamiento de datos de negocio se probará con las primeras funciones privadas
+      (Fase 2).
+- [ ] Verificación de cuentas por correo (Etapa 5, antes de las primeras funciones privadas). Diseño
+      previsto en `docs/architecture.md`; no hay migración ni envío de correos todavía.
 - [ ] Interfaz mínima (registro, login y página protegida).
-- [ ] Tests de autenticación y de aislamiento entre usuarios.
+- [ ] **Antes de desplegar públicamente:** almacén compartido para los límites si hay varias
+      instancias, configuración de `TRUST_PROXY` acorde a la infraestructura, política de retención
+      de logs con IP y el resto de la Fase 6. La API no está lista para producción.
 
 Detalle de las tablas: `users.updated_at` lo mantiene la aplicación (sin trigger);
 `sessions.expires_at` es la caducidad absoluta (30 días) y la de inactividad (7 días) se calcula con

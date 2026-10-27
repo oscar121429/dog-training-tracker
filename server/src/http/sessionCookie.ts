@@ -31,3 +31,15 @@ export const setSessionCookie = (
     maxAge: Math.min(remainingMs, SESSION_ABSOLUTE_LIFETIME_MS),
   });
 };
+
+// Ordena al navegador borrar la cookie de sesión. Debe repetir los atributos con los que se creó
+// (Path, Secure; el prefijo __Host- exige Secure y Path=/): con otros no se borraría. Express emite
+// valor vacío y Expires en el pasado.
+export const clearSessionCookie = (res: Response, cookie: HttpConfig['sessionCookie']): void => {
+  res.clearCookie(cookie.name, {
+    httpOnly: true,
+    secure: cookie.secure,
+    sameSite: 'lax',
+    path: '/',
+  });
+};

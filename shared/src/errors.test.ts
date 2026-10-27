@@ -52,6 +52,10 @@ describe('API_ERROR_CODES', () => {
       unsupportedMediaType: 'UNSUPPORTED_MEDIA_TYPE',
       emailTaken: 'EMAIL_TAKEN',
       passwordTooCommon: 'PASSWORD_TOO_COMMON',
+      invalidCredentials: 'INVALID_CREDENTIALS',
+      unauthenticated: 'UNAUTHENTICATED',
+      csrfInvalid: 'CSRF_INVALID',
+      rateLimited: 'RATE_LIMITED',
     });
   });
 });

@@ -33,6 +33,14 @@ producción es obligatorio y debe ser https). La API solo acepta peticiones que 
 cabecera `Origin` coincida con él, así que en desarrollo hay que abrir la web en
 `http://localhost:5173` (no en `127.0.0.1` ni en otro puerto).
 
+`TRUST_PROXY` (opcional, `false` por defecto) indica cuántos proxies de confianza hay entre el
+cliente y la API; solo admite `false` o un número de 1 a 10, nunca `true`. Debe coincidir con la
+infraestructura real: de menos, todos compartirán la IP del proxy; de más, un cliente podrá
+falsificar su IP y eludir los límites de peticiones. `LOG_HASH_KEY` (mínimo 32 caracteres) es la
+clave con la que se identifican los correos en los logs de seguridad; es obligatoria en producción y
+en desarrollo se usa una efímera si falta. Genera una con
+`node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
+
 ## Ejecución
 
 ```powershell
@@ -96,6 +104,7 @@ Migraciones actuales:
 - `.env` y `.env.*` están en `.gitignore`; solo se versiona `.env.example`.
 - Las variables se validan con Zod al arrancar; los errores muestran nombres, nunca valores.
 - Las respuestas HTTP no incluyen detalles internos ni trazas.
-- **Limitación conocida: no desplegar públicamente la API.** Aún no hay límite de intentos (rate
-  limiting) y cada registro cuesta ~80 ms de CPU y 64 MiB de memoria (Argon2id). Faltan además otras
-  protecciones de producción (Fase 6). Ver `docs/roadmap.md`.
+- **Limitación conocida: no desplegar públicamente la API.** Hay límites de peticiones (registro y
+  login), pero el almacén es en memoria y por proceso (con varias instancias haría falta uno
+  compartido), cada registro o login cuesta ~80 ms de CPU y 64 MiB de memoria (Argon2id) y faltan las
+  protecciones de producción de la Fase 6. Ver `docs/roadmap.md`.
