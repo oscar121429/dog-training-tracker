@@ -7,6 +7,7 @@ import {
   loginRequestSchema,
   newPasswordSchema,
   registerRequestSchema,
+  registerResponseSchema,
 } from './auth.js';
 
 const validPassword = 'una-clave-larga-123';
@@ -173,5 +174,42 @@ describe('loginRequestSchema', () => {
       loginRequestSchema.safeParse({ email: 'ana@example.com', password: 'x', userId: '1' })
         .success,
     ).toBe(false);
+  });
+});
+
+describe('registerResponseSchema', () => {
+  const user = { id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', email: 'ana@example.com' };
+
+  it('acepta usuario y token CSRF', () => {
+    expect(registerResponseSchema.parse({ user, csrfToken: 'token' })).toEqual({
+      user,
+      csrfToken: 'token',
+    });
+  });
+
+  it('rechaza campos que no deben salir de la API (identificador de sesión, hashes)', () => {
+    for (const extra of [
+      { sessionId: 'x' },
+      { passwordHash: 'x' },
+      { password_hash: 'x' },
+      { idHash: 'x' },
+    ]) {
+      expect(registerResponseSchema.safeParse({ user, csrfToken: 'token', ...extra }).success).toBe(
+        false,
+      );
+      expect(
+        registerResponseSchema.safeParse({ user: { ...user, ...extra }, csrfToken: 'token' })
+          .success,
+      ).toBe(false);
+    }
+  });
+
+  it('rechaza un id que no es UUID y un token vacío o ausente', () => {
+    expect(
+      registerResponseSchema.safeParse({ user: { ...user, id: 'user-1' }, csrfToken: 'token' })
+        .success,
+    ).toBe(false);
+    expect(registerResponseSchema.safeParse({ user, csrfToken: '' }).success).toBe(false);
+    expect(registerResponseSchema.safeParse({ user }).success).toBe(false);
   });
 });

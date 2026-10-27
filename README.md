@@ -28,6 +28,11 @@ Edita `.env` (ignorado por Git) con tus datos. `DATABASE_URL` tiene el formato
 `postgresql://USUARIO:CONTRASEÑA@localhost:5432/NOMBRE_BD`; si la contraseña lleva caracteres
 especiales, codifícala en formato URL. Crea antes una base de datos vacía para el proyecto.
 
+`APP_ORIGIN` es el origen exacto de la web (por defecto `http://localhost:5173` en desarrollo; en
+producción es obligatorio y debe ser https). La API solo acepta peticiones que cambian estado cuya
+cabecera `Origin` coincida con él, así que en desarrollo hay que abrir la web en
+`http://localhost:5173` (no en `127.0.0.1` ni en otro puerto).
+
 ## Ejecución
 
 ```powershell
@@ -91,3 +96,6 @@ Migraciones actuales:
 - `.env` y `.env.*` están en `.gitignore`; solo se versiona `.env.example`.
 - Las variables se validan con Zod al arrancar; los errores muestran nombres, nunca valores.
 - Las respuestas HTTP no incluyen detalles internos ni trazas.
+- **Limitación conocida: no desplegar públicamente la API.** Aún no hay límite de intentos (rate
+  limiting) y cada registro cuesta ~80 ms de CPU y 64 MiB de memoria (Argon2id). Faltan además otras
+  protecciones de producción (Fase 6). Ver `docs/roadmap.md`.

@@ -100,13 +100,23 @@ garantiza el aislamiento de datos entre usuarios.
 - [x] Tests de integración del esquema (`usersSessionsSchema.int.test.ts`).
 - [x] Fundamentos sin HTTP (`server/src/auth/`): hash Argon2id, lista de contraseñas comunes,
       identificador de sesión y token CSRF, y política de sesión (30 días / 7 días / 5 minutos).
-      Aún no están conectados a ninguna ruta; parámetros en `docs/architecture.md`.
+      Por ahora solo se usan desde `POST /api/auth/register`; parámetros en `docs/architecture.md`.
 - [x] Repositorios de usuarios y sesiones y servicio de autenticación (`register`, `login`, `logout`,
-      `resolveSession`), con transacciones y caducidad por el reloj de PostgreSQL. Sin HTTP aún;
-      detalle en `docs/architecture.md`.
-- [ ] Cookie de sesión, middleware de autenticación y CSRF HTTP, y limpieza periódica de sesiones.
-- [ ] Helmet, comprobación de `Origin` y rate limiting.
-- [ ] Endpoints de registro, login, sesión actual y logout.
+      `resolveSession`), con transacciones y caducidad por el reloj de PostgreSQL; detalle en
+      `docs/architecture.md`. Solo `register` tiene ruta HTTP todavía.
+- [x] Seguridad HTTP del registro (Etapa 3): `APP_ORIGIN` validado, Helmet con CSP de API JSON,
+      `Cache-Control: no-store` en `/api/auth`, comprobación exacta de `Origin` en los métodos que
+      cambian estado (antes de procesar el cuerpo), `Content-Type: application/json` obligatorio,
+      validación Zod con errores seguros (`details`), escritura de la cookie de sesión
+      (`dogapp_sid` / `__Host-dogapp_sid`, persistente) y registro de seguridad con lista blanca.
+- [x] `POST /api/auth/register` (201 con cookie; 409 correo duplicado; 400 contraseña común o
+      cuerpo inválido; 403 `Origin`; 415 tipo de contenido; 500 genérico), con tests unitarios y de
+      integración.
+- [ ] Lectura de la cookie y middleware de autenticación, token CSRF (`X-CSRF-Token`) en las rutas
+      autenticadas que cambian estado, y limpieza periódica de sesiones.
+- [ ] Rate limiting (y `TRUST_PROXY`). **Sin él la API no debe desplegarse públicamente.**
+- [ ] Login, sesión actual (`GET /api/auth/session`) y logout, con el registro de fallos de login
+      (`LOG_HASH_KEY`).
 - [ ] Interfaz mínima (registro, login y página protegida).
 - [ ] Tests de autenticación y de aislamiento entre usuarios.
 

@@ -1,8 +1,9 @@
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
+import { TEST_APP_ORIGIN, testAppDeps } from '../testing/testApp.js';
 
-const app = createApp({ checkDatabase: vi.fn().mockResolvedValue(true) });
+const app = createApp(testAppDeps({ checkDatabase: vi.fn().mockResolvedValue(true) }));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -12,6 +13,7 @@ describe('errores del cuerpo de la petición', () => {
   it('responde 400 con formato estándar ante JSON mal formado', async () => {
     const response = await request(app)
       .post('/api/health')
+      .set('Origin', TEST_APP_ORIGIN)
       .set('Content-Type', 'application/json')
       .send('{"secreto": ');
 
@@ -24,6 +26,7 @@ describe('errores del cuerpo de la petición', () => {
   it('no filtra el mensaje interno del parser ni trazas', async () => {
     const response = await request(app)
       .post('/api/health')
+      .set('Origin', TEST_APP_ORIGIN)
       .set('Content-Type', 'application/json')
       .send('{"secreto": ');
 
@@ -38,6 +41,7 @@ describe('errores del cuerpo de la petición', () => {
 
     const response = await request(app)
       .post('/api/health')
+      .set('Origin', TEST_APP_ORIGIN)
       .set('Content-Type', 'application/json')
       .send(payload);
 
@@ -50,9 +54,28 @@ describe('errores del cuerpo de la petición', () => {
     });
   });
 
+  it('un Origin no permitido se rechaza con 403 antes de procesar el cuerpo (ni 400 ni 413)', async () => {
+    const malformed = await request(app)
+      .post('/api/health')
+      .set('Origin', 'https://evil.example')
+      .set('Content-Type', 'application/json')
+      .send('{"secreto": ');
+    const oversized = await request(app)
+      .post('/api/health')
+      .set('Origin', 'https://evil.example')
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ data: 'a'.repeat(101 * 1024) }));
+
+    for (const response of [malformed, oversized]) {
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe('ORIGIN_NOT_ALLOWED');
+    }
+  });
+
   it('acepta un cuerpo JSON válido por debajo del límite (llega al 404 de ruta)', async () => {
     const response = await request(app)
       .post('/api/health')
+      .set('Origin', TEST_APP_ORIGIN)
       .send({ data: 'a'.repeat(1024) });
 
     expect(response.status).toBe(404);
@@ -63,9 +86,11 @@ describe('errores del cuerpo de la petición', () => {
 describe('errores internos desconocidos', () => {
   it('siguen devolviendo 500 genérico sin exponer el mensaje', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const failingApp = createApp({
-      checkDatabase: vi.fn().mockRejectedValue(new Error('password=hunter2 host=db.interno')),
-    });
+    const failingApp = createApp(
+      testAppDeps({
+        checkDatabase: vi.fn().mockRejectedValue(new Error('password=hunter2 host=db.interno')),
+      }),
+    );
 
     const response = await request(failingApp).get('/api/health');
 
@@ -80,7 +105,7 @@ describe('errores internos desconocidos', () => {
   it('no trata como 4xx un error desconocido que lleve un status 4xx', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const error = Object.assign(new Error('detalle interno'), { status: 400 });
-    const failingApp = createApp({ checkDatabase: vi.fn().mockRejectedValue(error) });
+    const failingApp = createApp(testAppDeps({ checkDatabase: vi.fn().mockRejectedValue(error) }));
 
     const response = await request(failingApp).get('/api/health');
 
@@ -105,7 +130,9 @@ describe('otros errores de cliente del parser', () => {
         type,
         status,
       });
-      const failingApp = createApp({ checkDatabase: vi.fn().mockRejectedValue(parserError) });
+      const failingApp = createApp(
+        testAppDeps({ checkDatabase: vi.fn().mockRejectedValue(parserError) }),
+      );
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       const response = await request(failingApp).get('/api/health');
@@ -121,7 +148,9 @@ describe('otros errores de cliente del parser', () => {
 
   it('ignora un status no 4xx del error y usa el predeterminado del tipo', async () => {
     const parserError = Object.assign(new Error('x'), { type: 'request.aborted', status: 500 });
-    const failingApp = createApp({ checkDatabase: vi.fn().mockRejectedValue(parserError) });
+    const failingApp = createApp(
+      testAppDeps({ checkDatabase: vi.fn().mockRejectedValue(parserError) }),
+    );
 
     const response = await request(failingApp).get('/api/health');
 

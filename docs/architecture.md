@@ -84,6 +84,69 @@ Sin Express, cookies ni CSRF HTTP; la capa HTTP llegará en etapas posteriores.
   - El identificador de sesión en claro solo sale del servicio al crear la sesión (registro y login).
 - `postgresAuthService.ts` compone el servicio con los repositorios reales de PostgreSQL.
 
+## Autenticación: capa HTTP del registro (Fase 1, Etapa 3)
+
+Implementado: `POST /api/auth/register`. Todavía no existen login, sesión actual, logout ni rutas
+privadas.
+
+- **Orden de middleware** en `createApp` (de fuera hacia dentro): Helmet → `Cache-Control: no-store`
+  en `/api/auth` → comprobación de `Origin` en `/api` → `express.json` (límite de 100 kB) → rutas. La
+  comprobación de `Origin` va antes del parser: una petición de otro origen recibe 403 aunque su
+  cuerpo sea inválido o enorme. `authService` y `httpConfig` son obligatorios en `createApp`.
+- **Configuración**: `APP_ORIGIN` (origen exacto; por defecto `http://localhost:5173` en desarrollo;
+  obligatorio y https en producción) y `config/http.ts`, que deriva de él el nombre de la cookie y si es
+  `Secure`. `TRUST_PROXY` y `LOG_HASH_KEY` se han aplazado: nada las usa aún (la IP real hará falta
+  con el rate limiting; la clave del HMAC de los correos, con el registro de fallos de login).
+  `loadDotEnvFile()` carga el `.env` solo desde `server.ts`, no al importar `env.ts`.
+- **Helmet** (`middleware/securityHeaders.ts`): CSP propia de una API JSON (`default-src 'none';
+frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto por defecto. Si algún
+  día Express sirve la web, esas rutas necesitarán otra política.
+- **`Origin`** (`middleware/originCheck.ts`): en los métodos que cambian estado (todos salvo GET,
+  HEAD y OPTIONS) debe existir y coincidir exactamente con `APP_ORIGIN`; ausente, `null` u otro valor
+  da 403 `ORIGIN_NOT_ALLOWED` sin reflejar el valor recibido. Un cliente que no sea un navegador (curl,
+  Postman) no lo envía y es rechazado: la API es solo para la web propia.
+- **Registro**: exige `Content-Type: application/json` (415), valida con `registerRequestSchema`
+  (400 `VALIDATION_ERROR` con `details` opcionales `{path, message}` que nunca incluyen valores ni
+  nombran claves desconocidas) y llama a `authService.register`.
+
+  | Resultado                                             | HTTP                                   | Cookie |
+  | ----------------------------------------------------- | -------------------------------------- | ------ |
+  | Registro correcto                                     | 201 `{ user: {id, email}, csrfToken }` | Sí     |
+  | Correo duplicado                                      | 409 `EMAIL_TAKEN`                      | No     |
+  | Contraseña común                                      | 400 `PASSWORD_TOO_COMMON`              | No     |
+  | Cuerpo inválido / JSON mal formado / demasiado grande | 400 / 400 `INVALID_JSON` / 413         | No     |
+  | `Origin` no permitido / tipo de contenido erróneo     | 403 / 415                              | No     |
+  | Fallo interno                                         | 500 genérico                           | No     |
+
+  El cuerpo del 201 nunca incluye el identificador de sesión (solo viaja en la cookie), su hash ni
+  ningún hash de contraseña. La cookie se escribe únicamente después de que el servicio confirme el
+  registro.
+
+- **Cookie de sesión** (`http/sessionCookie.ts`): `dogapp_sid` en desarrollo (http) y
+  `__Host-dogapp_sid` con web https; siempre `HttpOnly`, `SameSite=Lax`, `Path=/` y sin `Domain`;
+  `Secure` con https. Es persistente: `Max-Age` es el tiempo que queda hasta `expiresAt` con tope de
+  30 días. No prolonga ni reactiva nada: la validez la decide el servidor con el reloj de PostgreSQL.
+  No se escribe si el identificador no es válido o la sesión ya caducó. En `localhost` las cookies no
+  se aíslan por puerto.
+- **CSRF**, dos clases de ruta:
+  1. _Anónimas que crean sesión_ (registro; login en la siguiente etapa): `Origin` exacto,
+     `Content-Type: application/json`, `SameSite=Lax` y ausencia de CORS. Un formulario entre sitios
+     solo puede enviar urlencoded/multipart/text-plain (415) y un `fetch` entre orígenes con JSON exige
+     un preflight que fallaría sin cabeceras CORS.
+  2. _Autenticadas que cambian estado_ (logout y las futuras de datos): además de `Origin`, token CSRF
+     ligado a la sesión en la cabecera `X-CSRF-Token`, comparado en tiempo constante
+     (`csrfTokensMatch`). El cliente lo recibe en las respuestas de registro/login y de
+     `GET /api/auth/session` y lo guarda en memoria. **Aún no implementado.**
+     `Origin` por sí solo no basta para la clase 2: puede faltar o ser `null` y no distingue aplicaciones
+     del mismo sitio con otro puerto si `APP_ORIGIN` estuviera mal configurado.
+- **Registro de seguridad** (`logging/securityLog.ts`): una línea JSON por evento con lista blanca de
+  campos (evento, método, ruta sin consulta, estado, `userId` UUID y `Origin` truncado). No admite
+  cuerpos, cabeceras, cookies, tokens, contraseñas, hashes ni correos. Los errores 500 registran solo
+  el mensaje del error, nunca el cuerpo de la petición.
+- **Limitación: no desplegar públicamente.** No hay rate limiting y cada registro cuesta unos 80 ms de
+  CPU y 64 MiB (el pool de hilos de libuv limita a 4 los hashes simultáneos, pero la cola puede
+  saturarse). Tampoco se han revisado las protecciones de producción (Fase 6).
+
 ## Pendiente para fases posteriores
 
 CI, autenticación y sesiones (con sus pruebas), modelo de datos definitivo. Ver `docs/roadmap.md`.

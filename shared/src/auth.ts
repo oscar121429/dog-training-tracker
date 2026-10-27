@@ -52,3 +52,22 @@ export type RegisterRequest = z.infer<typeof registerRequestSchema>;
 export type RegisterRequestInput = z.input<typeof registerRequestSchema>;
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 export type LoginRequestInput = z.input<typeof loginRequestSchema>;
+
+// ---- Respuestas de la API de autenticación ----
+
+// Usuario "público": nunca incluye hashes ni datos internos.
+export const authUserSchema = z.strictObject({
+  id: z.uuid(),
+  email: z.string().min(1),
+});
+
+// Respuesta de POST /api/auth/register (201). El identificador de sesión NO viaja en el cuerpo: solo
+// en la cookie HttpOnly. csrfToken es el token que el cliente enviará en X-CSRF-Token en las
+// peticiones autenticadas que cambian estado.
+export const registerResponseSchema = z.strictObject({
+  user: authUserSchema,
+  csrfToken: z.string().min(1),
+});
+
+export type AuthUser = z.infer<typeof authUserSchema>;
+export type RegisterResponse = z.infer<typeof registerResponseSchema>;

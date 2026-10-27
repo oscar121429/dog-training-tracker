@@ -1,0 +1,30 @@
+import { z } from 'zod';
+
+// Códigos de error que la API de autenticación puede devolver (además de los genéricos de
+// INTERNAL_ERROR, NOT_FOUND, INVALID_JSON, PAYLOAD_TOO_LARGE y BAD_REQUEST).
+export const API_ERROR_CODES = {
+  validationError: 'VALIDATION_ERROR',
+  originNotAllowed: 'ORIGIN_NOT_ALLOWED',
+  unsupportedMediaType: 'UNSUPPORTED_MEDIA_TYPE',
+  emailTaken: 'EMAIL_TAKEN',
+  passwordTooCommon: 'PASSWORD_TOO_COMMON',
+} as const;
+
+// Detalle de un error de validación: la ruta del campo ("email", "password"; vacía si afecta al
+// cuerpo entero) y un mensaje seguro. Nunca incluye el valor enviado por el cliente.
+export const apiErrorDetailSchema = z.strictObject({
+  path: z.string(),
+  message: z.string(),
+});
+
+// Formato de error de la API: { error: { code, message } } y, solo en VALIDATION_ERROR, `details`.
+export const apiErrorResponseSchema = z.strictObject({
+  error: z.strictObject({
+    code: z.string().min(1),
+    message: z.string().min(1),
+    details: z.array(apiErrorDetailSchema).optional(),
+  }),
+});
+
+export type ApiErrorDetail = z.infer<typeof apiErrorDetailSchema>;
+export type ApiErrorResponse = z.infer<typeof apiErrorResponseSchema>;
