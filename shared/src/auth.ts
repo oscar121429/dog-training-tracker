@@ -70,11 +70,36 @@ export const authSessionResponseSchema = z.strictObject({
   csrfToken: z.string().min(1),
 });
 
-// Mismo contenido para el registro y el login (alias para que cada ruta tenga un nombre propio).
-export const registerResponseSchema = authSessionResponseSchema;
+// Mismo contenido para el login y la sesión actual.
 export const loginResponseSchema = authSessionResponseSchema;
+
+// Respuesta de POST /api/auth/register (201). El registro NO crea sesión ni cookie: la cuenta queda
+// pendiente de verificar el correo. `emailSent` indica si se pudo enviar el correo de verificación;
+// si es false (fallo del proveedor o envío no configurado) la persona puede pedir el reenvío.
+export const registerResponseSchema = z.strictObject({
+  user: authUserSchema,
+  emailSent: z.boolean(),
+});
+
+// POST /api/auth/verify-email: el token viaja en el cuerpo (nunca en la URL de la API). El formato
+// exacto se comprueba en el servidor; aquí solo se acota para no procesar entradas enormes.
+export const verifyEmailRequestSchema = z.strictObject({
+  token: z
+    .string({ error: 'El enlace de verificación no es válido' })
+    .min(1, { error: 'El enlace de verificación no es válido' })
+    .max(200, { error: 'El enlace de verificación no es válido' }),
+});
+export const verifyEmailResponseSchema = z.strictObject({ verified: z.literal(true) });
+
+// POST /api/auth/verification/resend: respuesta idéntica exista o no la cuenta (no revela si un
+// correo está registrado).
+export const resendVerificationRequestSchema = z.strictObject({ email: emailSchema });
+export const resendVerificationResponseSchema = z.strictObject({ status: z.literal('accepted') });
 
 export type AuthUser = z.infer<typeof authUserSchema>;
 export type AuthSessionResponse = z.infer<typeof authSessionResponseSchema>;
-export type RegisterResponse = AuthSessionResponse;
 export type LoginResponse = AuthSessionResponse;
+export type RegisterResponse = z.infer<typeof registerResponseSchema>;
+export type VerifyEmailRequest = z.infer<typeof verifyEmailRequestSchema>;
+export type VerifyEmailResponse = z.infer<typeof verifyEmailResponseSchema>;
+export type ResendVerificationRequest = z.infer<typeof resendVerificationRequestSchema>;

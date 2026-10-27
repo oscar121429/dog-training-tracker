@@ -1,10 +1,13 @@
 import { createApp } from './app.js';
 import { createPostgresAuthService } from './auth/postgresAuthService.js';
+import { createPostgresVerificationService } from './auth/postgresVerificationService.js';
 import { startSessionPurge } from './auth/sessionPurge.js';
 import { createSessionRepository } from './auth/sessionRepository.js';
 import { loadDotEnvFile, loadEnv } from './config/env.js';
 import { buildHttpConfig } from './config/http.js';
 import { checkDatabase, createPool } from './db/pool.js';
+import { createDisabledMailer, type Mailer } from './email/mailer.js';
+import { createResendMailer } from './email/resendMailer.js';
 import { createEmailLogId } from './logging/emailLogId.js';
 import { createSecurityLogger } from './logging/securityLog.js';
 
@@ -15,10 +18,30 @@ const main = async (): Promise<void> => {
   // Calcula una vez el hash señuelo del login (Argon2id, ~80 ms): el arranque espera a que termine.
   const authService = await createPostgresAuthService(pool);
   const securityLogger = createSecurityLogger();
+  const httpConfig = buildHttpConfig(env);
+
+  // Correo de verificación. Sin RESEND_API_KEY y EMAIL_FROM (solo se permite fuera de producción) NO
+  // se envía nada: ni llamadas de red ni mensajes en el log. Los valores nunca se imprimen.
+  let mailer: Mailer = createDisabledMailer();
+  if (env.RESEND_API_KEY !== undefined && env.EMAIL_FROM !== undefined) {
+    mailer = createResendMailer({ apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM });
+  } else {
+    console.warn(
+      'Correo no configurado (RESEND_API_KEY / EMAIL_FROM): no se enviarán correos de verificación.',
+    );
+  }
+  const verificationService = createPostgresVerificationService(pool, {
+    mailer,
+    appOrigin: httpConfig.appOrigin,
+    logoUrl: env.EMAIL_LOGO_URL,
+    logger: securityLogger,
+  });
+
   const app = createApp({
     checkDatabase: () => checkDatabase(pool),
     authService,
-    httpConfig: buildHttpConfig(env),
+    verificationService,
+    httpConfig,
     // LOG_HASH_KEY solo se usa para derivar los identificadores de correo de los logs; nunca se imprime.
     emailLogId: createEmailLogId(env.LOG_HASH_KEY),
     securityLogger,
@@ -38,6 +61,8 @@ const main = async (): Promise<void> => {
     console.log(`${signal} recibido, cerrando...`);
     server.close(async () => {
       await sessionPurge.stop();
+      // Reenvíos de verificación en curso (segundo plano): antes de cerrar el pool.
+      await verificationService.drain();
       await pool.end();
       process.exit(0);
     });

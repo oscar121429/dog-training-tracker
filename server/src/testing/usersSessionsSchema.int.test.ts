@@ -103,6 +103,8 @@ describe('esquema de users y sessions', () => {
         { name: 'password_hash', type: 'text', nullable: false },
         { name: 'created_at', type: 'timestamp with time zone', nullable: false },
         { name: 'updated_at', type: 'timestamp with time zone', nullable: false },
+        // Añadida por la migración de verificación de correo (Etapa 5): nula = sin verificar.
+        { name: 'email_verified_at', type: 'timestamp with time zone', nullable: true },
       ]);
     });
 

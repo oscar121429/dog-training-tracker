@@ -36,7 +36,8 @@ cabecera `Origin` coincida con él, así que en desarrollo hay que abrir la web 
 `TRUST_PROXY` (opcional, `false` por defecto) indica cuántos proxies de confianza hay entre el
 cliente y la API; solo admite `false` o un número de 1 a 10, nunca `true`. Debe coincidir con la
 infraestructura real: de menos, todos compartirán la IP del proxy; de más, un cliente podrá
-falsificar su IP y eludir los límites de peticiones. `LOG_HASH_KEY` (mínimo 32 caracteres) es la
+falsificar su IP y eludir los límites de peticiones. `RESEND_API_KEY` y `EMAIL_FROM` configuran el envío del correo de verificación con
+[Resend](https://resend.com) (ver "Correo de verificación"). `LOG_HASH_KEY` (mínimo 32 caracteres) es la
 clave con la que se identifican los correos en los logs de seguridad; es obligatoria en producción y
 en desarrollo se usa una efímera si falta. Genera una con
 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
@@ -90,6 +91,25 @@ Después crea `.env.test` en la raíz (ignorado por Git) con
 `npm run test:int`. Las guardas rechazan cualquier base que no acabe en `_test` o que coincida con
 `DATABASE_URL`. `npm run migrate:up:test` aplica las migraciones solo en esa base.
 
+## Correo de verificación
+
+El registro crea la cuenta **sin verificar** y envía un correo con un enlace
+(`APP_ORIGIN/verify-email#token=...`) que caduca a las 24 horas y solo se puede usar una vez. La persona
+confirma en la página `/verify-email` y después inicia sesión; una cuenta sin verificar no puede iniciar
+sesión.
+
+El envío usa [Resend](https://resend.com) mediante el SDK oficial. **Hasta que lo configures no se envía
+ningún correo** (el registro funciona y responde `emailSent: false`). Para probar el envío real:
+
+1. Crea una cuenta en Resend y una clave de API.
+2. Verifica un dominio de envío en Resend (registros DNS SPF y DKIM). `onboarding@resend.dev` solo sirve
+   para pruebas limitadas.
+3. En `.env` define `RESEND_API_KEY` y `EMAIL_FROM` (juntas). En producción son obligatorias.
+4. Opcional: `EMAIL_LOGO_URL` con una URL pública https del logotipo.
+5. `APP_ORIGIN` debe ser la URL real de la web: el enlace del correo apunta a ella.
+
+Los tests nunca envían correos ni usan credenciales reales.
+
 ## Migraciones
 
 Archivos `.sql` en `server/migrations/` con secciones `-- Up Migration` y `-- Down Migration`.
@@ -98,6 +118,10 @@ Migraciones actuales:
 - `1700000000000_enable-citext`: habilita la extensión `citext` (correos sin distinguir mayúsculas).
 - `1793035573167_create-users-and-sessions`: tablas `users` y `sessions` de la Fase 1. Su `down`
   se niega a eliminar las tablas si contienen filas.
+- `1793124816616_add-email-verification`: `users.email_verified_at` y la tabla
+  `email_verification_tokens` (solo se guarda el hash del token). Su `down` se niega a revertir si hay
+  tokens o usuarios verificados. Hay que aplicarla (con tu autorización) en `dogapp_dev` antes de usar
+  la API contra esa base; las cuentas que existieran quedan sin verificar.
 
 ## Seguridad
 

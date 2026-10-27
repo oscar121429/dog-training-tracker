@@ -1,5 +1,6 @@
 import type { AppDependencies } from '../app.js';
 import type { AuthService } from '../auth/authService.js';
+import type { VerificationService } from '../auth/verificationService.js';
 import { buildHttpConfig } from '../config/http.js';
 import { createEmailLogId } from '../logging/emailLogId.js';
 
@@ -18,6 +19,9 @@ export const unlimitedRateLimits = {
   registerPerIp: { windowMs: WINDOW_MS, limit: 100_000 },
   loginPerIp: { windowMs: WINDOW_MS, limit: 100_000 },
   loginFailuresPerEmailIp: { windowMs: WINDOW_MS, limit: 100_000 },
+  resendPerIp: { windowMs: WINDOW_MS, limit: 100_000 },
+  resendPerEmailIp: { windowMs: WINDOW_MS, limit: 100_000 },
+  verifyPerIp: { windowMs: WINDOW_MS, limit: 100_000 },
 };
 
 // Servicio de autenticación para pruebas que no lo usan: cualquier uso inesperado falla de forma
@@ -29,11 +33,27 @@ export const createUnusedAuthService = (): AuthService => {
   return { register: unused, login: unused, logout: unused, resolveSession: unused };
 };
 
+// Servicio de verificación para pruebas que no lo usan: cualquier uso inesperado falla.
+export const createUnusedVerificationService = (): VerificationService => {
+  const unused = async (): Promise<never> => {
+    throw new Error('verificationService no debería usarse en esta prueba');
+  };
+  return {
+    deliver: unused,
+    requestResend: () => {
+      throw new Error('verificationService no debería usarse en esta prueba');
+    },
+    verify: unused,
+    drain: async () => {},
+  };
+};
+
 // Dependencias completas de createApp para pruebas: solo hay que indicar lo que cambia.
 export const testAppDeps = (
   overrides: Partial<AppDependencies> & Pick<AppDependencies, 'checkDatabase'>,
 ): AppDependencies => ({
   authService: createUnusedAuthService(),
+  verificationService: createUnusedVerificationService(),
   httpConfig: testHttpConfig,
   emailLogId: testEmailLogId,
   rateLimits: unlimitedRateLimits,

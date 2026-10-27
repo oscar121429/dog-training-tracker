@@ -7,6 +7,7 @@ import { createApp } from '../app.js';
 import type { AuthService } from '../auth/authService.js';
 import { verifyPassword } from '../auth/passwordHasher.js';
 import { createPostgresAuthService } from '../auth/postgresAuthService.js';
+import { createPostgresVerificationService } from '../auth/postgresVerificationService.js';
 import { SESSION_ABSOLUTE_LIFETIME_SECONDS } from '../auth/sessionPolicy.js';
 import { startSessionPurge } from '../auth/sessionPurge.js';
 import { createSessionRepository } from '../auth/sessionRepository.js';
@@ -54,6 +55,12 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
       testAppDeps({
         checkDatabase: async () => true,
         authService: options.authService ?? service,
+        // Verificación real con un proveedor de correo SIMULADO (nunca se envía nada de verdad).
+        verificationService: createPostgresVerificationService(pool, {
+          mailer: { send: async () => ({ ok: true }) },
+          appOrigin: TEST_APP_ORIGIN,
+          logger,
+        }),
         httpConfig: buildHttpConfig({
           APP_ORIGIN: TEST_APP_ORIGIN,
           TRUST_PROXY: options.trustProxy ?? false,
@@ -81,14 +88,16 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
       .set('Content-Type', 'application/json')
       .send(JSON.stringify(body));
 
+  // Crea una cuenta utilizable: registro HTTP, correo marcado como verificado directamente en la base
+  // de datos (la verificación real se prueba en verification.int.test.ts) e inicio de sesión.
   const signUp = async (email: string, password = PASSWORD) => {
-    const response = await json(app, '/api/auth/register', { email, password });
-    expect(response.status).toBe(201);
-    return {
-      id: response.body.user.id as string,
-      cookie: cookieOf(response),
-      csrf: response.body.csrfToken as string,
-    };
+    const registered = await json(app, '/api/auth/register', { email, password });
+    expect(registered.status).toBe(201);
+    const id = registered.body.user.id as string;
+    await pool.query('UPDATE users SET email_verified_at = now() WHERE id = $1', [id]);
+    const login = await logIn(email, password);
+    expect(login.status).toBe(200);
+    return { id, cookie: cookieOf(login), csrf: login.body.csrfToken as string };
   };
 
   const logIn = (email: string, password = PASSWORD, target = app) =>
@@ -223,7 +232,11 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
         parallelism: 1,
         outputLen: 32,
       });
-      await createUserRepository(pool).create({ email: 'ana@example.com', passwordHash: legacy });
+      const created = await createUserRepository(pool).create({
+        email: 'ana@example.com',
+        passwordHash: legacy,
+      });
+      await pool.query('UPDATE users SET email_verified_at = now() WHERE id = $1', [created?.id]);
 
       const wrong = await logIn('ana@example.com', OTHER_PASSWORD);
       expect(wrong.status).toBe(401);
@@ -283,7 +296,7 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
       expect((await getSession(cookieOf(ok))).body.user.email).toBe('luis@example.com');
     });
 
-    it('el registro con una cookie válida también revoca la sesión anterior', async () => {
+    it('el registro NO crea sesión, no emite cookie y no toca la sesión que traiga la petición', async () => {
       const ana = await signUp('ana@example.com');
 
       const response = await json(app, '/api/auth/register', {
@@ -292,8 +305,9 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
       }).set('Cookie', `${COOKIE}=${ana.cookie}`);
 
       expect(response.status).toBe(201);
-      expect((await getSession(ana.cookie)).status).toBe(401);
-      expect((await getSession(cookieOf(response))).body.user.email).toBe('luis@example.com');
+      expect(getSetCookies(response.headers)).toEqual([]);
+      expect((await getSession(ana.cookie)).status).toBe(200);
+      expect(await count('sessions')).toBe(1);
     });
   });
 
@@ -519,6 +533,7 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
 
   describe('límites de peticiones con la base de datos real', () => {
     const limits: RateLimitSettings = {
+      ...unlimitedRateLimits,
       registerPerIp: { windowMs: 3_600_000, limit: 2 },
       loginPerIp: { windowMs: 3_600_000, limit: 100 },
       loginFailuresPerEmailIp: { windowMs: 3_600_000, limit: 2 },
@@ -545,7 +560,7 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
       expect(Number(third.headers['retry-after'])).toBeGreaterThan(0);
       expect(getSetCookies(third.headers)).toEqual([]);
       expect(await count('users')).toBe(2);
-      expect(await count('sessions')).toBe(2);
+      expect(await count('sessions')).toBe(0);
     });
 
     it('login: tras 2 fallos de un correo desde una IP, ni la contraseña correcta entra; otra IP sí', async () => {
@@ -622,21 +637,6 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
         expect(text).not.toContain(secret);
       }
     });
-
-    it('el registro sigue siendo correcto: 201, usuario y sesión creados y utilizables', async () => {
-      const failingApp = buildApp({ authService: failingRevocation() });
-      const ana = await signUp('ana@example.com');
-
-      const response = await json(failingApp, '/api/auth/register', {
-        email: 'luis@example.com',
-        password: OTHER_PASSWORD,
-      }).set('Cookie', `${COOKIE}=${ana.cookie}`);
-
-      expect(response.status).toBe(201);
-      expect((await getSession(cookieOf(response))).body.user.email).toBe('luis@example.com');
-      expect(await count('users')).toBe(2);
-      expect(await count('sessions')).toBe(2);
-    });
   });
 
   describe('rechazos previos al servicio con una sesión válida (base de datos real)', () => {
@@ -645,6 +645,7 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
       const cookie = `${COOKIE}=${ana.cookie}`;
       const limited = buildApp({
         rateLimits: {
+          ...unlimitedRateLimits,
           registerPerIp: { windowMs: 3_600_000, limit: 1 },
           loginPerIp: { windowMs: 3_600_000, limit: 2 },
           loginFailuresPerEmailIp: { windowMs: 3_600_000, limit: 100 },
@@ -779,6 +780,7 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       const limited = buildApp({
         rateLimits: {
+          ...unlimitedRateLimits,
           registerPerIp: { windowMs: 3_600_000, limit: 100 },
           loginPerIp: { windowMs: 3_600_000, limit: 100 },
           loginFailuresPerEmailIp: { windowMs: 3_600_000, limit: 1 },
@@ -798,7 +800,9 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
 
       const entries = logLines.map((line) => JSON.parse(line));
       expect(entries.map((entry) => entry.event)).toEqual([
+        'verification_email_sent',
         'register_succeeded',
+        'login_succeeded',
         'login_succeeded',
         'login_failed',
         'rate_limited',

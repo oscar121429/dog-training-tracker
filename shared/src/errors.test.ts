@@ -56,6 +56,8 @@ describe('API_ERROR_CODES', () => {
       unauthenticated: 'UNAUTHENTICATED',
       csrfInvalid: 'CSRF_INVALID',
       rateLimited: 'RATE_LIMITED',
+      emailNotVerified: 'EMAIL_NOT_VERIFIED',
+      invalidVerificationToken: 'INVALID_VERIFICATION_TOKEN',
     });
   });
 });

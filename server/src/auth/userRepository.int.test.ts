@@ -107,6 +107,7 @@ describe('userRepository (PostgreSQL de pruebas)', () => {
         id: created?.id,
         email: 'ana@example.com',
         passwordHash: 'hash-ana',
+        emailVerified: false,
       });
     });
 
@@ -126,6 +127,69 @@ describe('userRepository (PostgreSQL de pruebas)', () => {
       await expect(users.findCredentialsByEmail("' OR '1'='1")).resolves.toBeNull();
       await expect(users.findCredentialsByEmail("x'; DROP TABLE users; --")).resolves.toBeNull();
       expect(await countUsers()).toBe(1);
+    });
+  });
+
+  describe('verificación de correo', () => {
+    it('un usuario nuevo está SIN verificar (email_verified_at nulo)', async () => {
+      const user = await users.create({ email: 'ana@example.com', passwordHash: 'hash' });
+      const row = await pool.query<{ email_verified_at: Date | null }>(
+        'SELECT email_verified_at FROM users WHERE id = $1',
+        [user?.id],
+      );
+      expect(row.rows[0]?.email_verified_at).toBeNull();
+      expect((await users.findCredentialsByEmail('ana@example.com'))?.emailVerified).toBe(false);
+      expect(await users.findByEmail('ana@example.com')).toEqual({
+        id: user?.id,
+        email: 'ana@example.com',
+        emailVerified: false,
+      });
+    });
+
+    it('findByEmail no devuelve el hash de la contraseña y no distingue mayúsculas', async () => {
+      await users.create({ email: 'ana@example.com', passwordHash: 'hash-secreto' });
+      const found = await users.findByEmail('ANA@Example.COM');
+      expect(found?.email).toBe('ana@example.com');
+      expect(JSON.stringify(found)).not.toContain('hash-secreto');
+      expect(Object.keys(found ?? {}).sort()).toEqual(['email', 'emailVerified', 'id']);
+    });
+
+    it('findByEmail devuelve null si el correo no existe', async () => {
+      await expect(users.findByEmail('nadie@example.com')).resolves.toBeNull();
+    });
+
+    it('markEmailVerified marca la cuenta, actualiza updated_at y es idempotente (conserva la primera fecha)', async () => {
+      const user = await users.create({ email: 'ana@example.com', passwordHash: 'hash' });
+
+      await expect(users.markEmailVerified(user?.id ?? '')).resolves.toBe(true);
+      const first = await pool.query<{ email_verified_at: Date; moved: boolean }>(
+        'SELECT email_verified_at, updated_at > created_at AS moved FROM users WHERE id = $1',
+        [user?.id],
+      );
+      expect(first.rows[0]?.email_verified_at).toBeInstanceOf(Date);
+      expect(first.rows[0]?.moved).toBe(true);
+
+      await expect(users.markEmailVerified(user?.id ?? '')).resolves.toBe(true);
+      const second = await pool.query<{ email_verified_at: Date }>(
+        'SELECT email_verified_at FROM users WHERE id = $1',
+        [user?.id],
+      );
+      expect(second.rows[0]?.email_verified_at).toEqual(first.rows[0]?.email_verified_at);
+      expect((await users.findCredentialsByEmail('ana@example.com'))?.emailVerified).toBe(true);
+      expect((await users.findByEmail('ana@example.com'))?.emailVerified).toBe(true);
+    });
+
+    it('markEmailVerified solo afecta al usuario indicado y devuelve false si no existe', async () => {
+      const ana = await users.create({ email: 'ana@example.com', passwordHash: 'hash' });
+      await users.create({ email: 'luis@example.com', passwordHash: 'hash' });
+
+      await users.markEmailVerified(ana?.id ?? '');
+      await expect(users.markEmailVerified('00000000-0000-0000-0000-000000000000')).resolves.toBe(
+        false,
+      );
+
+      expect((await users.findByEmail('ana@example.com'))?.emailVerified).toBe(true);
+      expect((await users.findByEmail('luis@example.com'))?.emailVerified).toBe(false);
     });
   });
 

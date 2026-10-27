@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import type { AuthService, LoginResult, RegisterResult } from '../auth/authService.js';
 import { generateCsrfToken, generateSessionId } from '../auth/sessionTokens.js';
+import { generateVerificationToken } from '../auth/verificationTokens.js';
 import { buildHttpConfig } from '../config/http.js';
 import type { RateLimitSettings } from '../middleware/rateLimit.js';
 import { createSecurityLogger } from '../logging/securityLog.js';
@@ -237,6 +238,63 @@ describe('POST /api/auth/login: credenciales inválidas', () => {
   });
 });
 
+describe('POST /api/auth/login: cuenta sin verificar', () => {
+  it('contraseña correcta pero correo sin verificar: 403 EMAIL_NOT_VERIFIED, sin cookie ni sesión', async () => {
+    const { app, authService } = setup();
+    authService.login.mockResolvedValue({ ok: false, error: 'EMAIL_NOT_VERIFIED' });
+
+    const response = await post(app, LOGIN, credentials);
+
+    expect(response.status).toBe(403);
+    expect(response.body).toEqual({
+      error: {
+        code: 'EMAIL_NOT_VERIFIED',
+        message: 'Debes verificar tu correo electrónico antes de iniciar sesión',
+      },
+    });
+    expect(apiErrorResponseSchema.safeParse(response.body).success).toBe(true);
+    expect(getSetCookies(response.headers)).toEqual([]);
+    expect(response.headers['cache-control']).toBe('no-store');
+  });
+
+  it('no revoca la sesión que traiga la petición', async () => {
+    const { app, authService } = setup();
+    authService.login.mockResolvedValue({ ok: false, error: 'EMAIL_NOT_VERIFIED' });
+
+    await post(app, LOGIN, credentials).set('Cookie', `${COOKIE}=${generateSessionId()}`);
+
+    expect(authService.logout).not.toHaveBeenCalled();
+  });
+
+  it('se registra como login_failed (con IP e identificador HMAC, estado 403), sin correo ni contraseña', async () => {
+    const { app, authService, lines } = setup();
+    authService.login.mockResolvedValue({ ok: false, error: 'EMAIL_NOT_VERIFIED' });
+
+    await post(app, LOGIN, credentials);
+
+    expect(lines).toHaveLength(1);
+    const entry = JSON.parse(lines[0] ?? '');
+    expect(entry).toMatchObject({
+      event: 'login_failed',
+      status: 403,
+      emailId: testEmailLogId('ana@example.com'),
+    });
+    expect(entry.ip).toMatch(/127\.0\.0\.1$/);
+    expect(lines[0]).not.toContain('ana@example.com');
+    expect(lines[0]).not.toContain(PASSWORD);
+  });
+
+  it('cuenta inexistente y contraseña incorrecta siguen siendo la misma respuesta 401 (no revelan el estado de verificación)', async () => {
+    const { app, authService } = setup();
+    authService.login.mockResolvedValue({ ok: false, error: 'INVALID_CREDENTIALS' });
+
+    const response = await post(app, LOGIN, credentials);
+
+    expect(response.status).toBe(401);
+    expect(response.body.error.code).toBe('INVALID_CREDENTIALS');
+  });
+});
+
 describe('POST /api/auth/login: protecciones previas al servicio', () => {
   it.each([
     ['sin Origin', null],
@@ -312,17 +370,20 @@ describe('revocación de la sesión previa al registrarse o iniciar sesión', ()
     expect(cookie?.value).not.toBe(previous);
   });
 
-  it('registro correcto con una cookie válida: también revoca la anterior', async () => {
+  it('el registro correcto ya no crea sesión: ni emite cookie nueva ni revoca la que traiga la petición', async () => {
     const { app, authService } = setup();
-    const session = issuedSession();
-    const result: RegisterResult = { ok: true, user: USER, session };
+    const result: RegisterResult = {
+      ok: true,
+      user: USER,
+      verificationToken: generateVerificationToken(),
+    };
     authService.register.mockResolvedValue(result);
 
     const response = await post(app, REGISTER, credentials).set('Cookie', `${COOKIE}=${previous}`);
 
     expect(response.status).toBe(201);
-    expect(authService.logout).toHaveBeenCalledExactlyOnceWith(previous);
-    expect(getSetCookies(response.headers)[0]?.value).toBe(session.sessionId);
+    expect(getSetCookies(response.headers)).toEqual([]);
+    expect(authService.logout).not.toHaveBeenCalled();
   });
 
   it('sin cookie, con cookie inválida, duplicada o de otro entorno: no se revoca nada', async () => {
@@ -380,17 +441,6 @@ describe('revocación de la sesión previa al registrarse o iniciar sesión', ()
     expect(events[0]).toMatchObject({ level: 'warn', errorCode: '57P01' });
     expect(lines.join('\n')).not.toContain(previous);
     expect(lines.join('\n')).not.toContain('ana@example.com');
-  });
-
-  it('si la revocación falla en el registro, el registro sigue siendo correcto (201)', async () => {
-    const { app, authService } = setup();
-    authService.register.mockResolvedValue({ ok: true, user: USER, session: issuedSession() });
-    authService.logout.mockRejectedValue(new Error('base de datos caída'));
-
-    const response = await post(app, REGISTER, credentials).set('Cookie', `${COOKIE}=${previous}`);
-
-    expect(response.status).toBe(201);
-    expect(getSetCookies(response.headers)).toHaveLength(1);
   });
 });
 
@@ -654,6 +704,7 @@ describe('POST /api/auth/logout', () => {
 
 describe('límites de peticiones en la aplicación', () => {
   const limits: RateLimitSettings = {
+    ...unlimitedRateLimits,
     registerPerIp: { windowMs: 3_600_000, limit: 2 },
     loginPerIp: { windowMs: 3_600_000, limit: 3 },
     loginFailuresPerEmailIp: { windowMs: 3_600_000, limit: 2 },
@@ -879,6 +930,7 @@ describe('una petición rechazada ANTES del servicio nunca revoca la sesión que
   it('límite de peticiones agotado (429): no se revoca nada ni se llama al servicio', async () => {
     const { app, authService } = setup({
       rateLimits: {
+        ...unlimitedRateLimits,
         registerPerIp: { windowMs: 3_600_000, limit: 1 },
         loginPerIp: { windowMs: 3_600_000, limit: 1 },
         loginFailuresPerEmailIp: { windowMs: 3_600_000, limit: 100 },

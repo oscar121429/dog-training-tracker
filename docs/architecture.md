@@ -72,7 +72,8 @@ Sin Express, cookies ni CSRF HTTP; la capa HTTP llegará en etapas posteriores.
   `resolveSession`. Los resultados esperados (correo repetido, contraseña común, credenciales
   inválidas) son valores devueltos; los fallos de infraestructura se propagan como excepciones.
   - Registro: contraseña común → `PASSWORD_TOO_COMMON` antes de hashear; correo repetido →
-    `EMAIL_TAKEN`; crea sesión nueva.
+    `EMAIL_TAKEN`; crea la cuenta SIN verificar y su token de verificación en una sola transacción.
+    **No crea sesión.** El token en claro solo sale del servicio para enviarlo por correo.
   - Login: el mismo resultado `INVALID_CREDENTIALS` para cuenta inexistente y contraseña incorrecta. Al
     crear el servicio se calcula un hash señuelo (contraseña aleatoria que no se guarda ni se
     registra) contra el que se verifica cuando la cuenta no existe. Cada login emite un identificador
@@ -81,13 +82,17 @@ Sin Express, cookies ni CSRF HTTP; la capa HTTP llegará en etapas posteriores.
     continúa y se registra el error sin datos sensibles (solo tipo y código).
   - `resolveSession`: devuelve usuario, token CSRF y caducidad, nunca el identificador ni su hash, y
     actualiza la actividad como máximo una vez cada 5 minutos.
-  - El identificador de sesión en claro solo sale del servicio al crear la sesión (registro y login).
+  - Login: una cuenta con el correo sin verificar y la contraseña correcta devuelve
+    `EMAIL_NOT_VERIFIED` (sin sesión ni rehash); con la contraseña incorrecta o una cuenta inexistente
+    sigue siendo `INVALID_CREDENTIALS`.
+  - El identificador de sesión en claro solo sale del servicio al crear la sesión (login).
 - `postgresAuthService.ts` compone el servicio con los repositorios reales de PostgreSQL.
 
 ## Autenticación: capa HTTP (Fase 1, Etapas 3 y 4)
 
-Implementado: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` y
-`POST /api/auth/logout`. Todavía no hay rutas de negocio privadas ni interfaz.
+Implementado: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session`,
+`POST /api/auth/logout`, `POST /api/auth/verify-email` y `POST /api/auth/verification/resend`. Todavía
+no hay rutas de negocio privadas; la interfaz se limita a la página `/verify-email`.
 
 - **Orden de middleware** en `createApp` (de fuera hacia dentro): `trust proxy` → Helmet →
   `Cache-Control: no-store` en `/api/auth` → comprobación de `Origin` en `/api` → límites por IP de
@@ -112,16 +117,17 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
 
   | Resultado                                             | HTTP                                   | Cookie |
   | ----------------------------------------------------- | -------------------------------------- | ------ |
-  | Registro correcto                                     | 201 `{ user: {id, email}, csrfToken }` | Sí     |
+  | Registro correcto                                     | 201 `{ user: {id, email}, emailSent }` | No     |
   | Correo duplicado                                      | 409 `EMAIL_TAKEN`                      | No     |
   | Contraseña común                                      | 400 `PASSWORD_TOO_COMMON`              | No     |
   | Cuerpo inválido / JSON mal formado / demasiado grande | 400 / 400 `INVALID_JSON` / 413         | No     |
   | `Origin` no permitido / tipo de contenido erróneo     | 403 / 415                              | No     |
   | Fallo interno                                         | 500 genérico                           | No     |
 
-  El cuerpo del 201 nunca incluye el identificador de sesión (solo viaja en la cookie), su hash ni
-  ningún hash de contraseña. La cookie se escribe únicamente después de que el servicio confirme el
-  registro.
+  **El registro no crea sesión ni cookie**: la cuenta queda pendiente de verificar el correo (véase
+  "Verificación de cuentas por correo"). El cuerpo del 201 nunca incluye el token de verificación, el
+  enlace ni ningún hash. `emailSent` indica si el proveedor aceptó el correo; si es `false`, la cuenta
+  existe igualmente y se puede pedir el reenvío.
 
 - **Cookie de sesión** (`http/sessionCookie.ts`): `dogapp_sid` en desarrollo (http) y
   `__Host-dogapp_sid` con web https; siempre `HttpOnly`, `SameSite=Lax`, `Path=/` y sin `Domain`;
@@ -130,7 +136,7 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
   No se escribe si el identificador no es válido o la sesión ya caducó. En `localhost` las cookies no
   se aíslan por puerto.
 - **CSRF**, dos clases de ruta:
-  1. _Anónimas que crean sesión_ (registro y login): `Origin` exacto,
+  1. _Anónimas_ (registro, login, confirmación y reenvío de la verificación): `Origin` exacto,
      `Content-Type: application/json`, `SameSite=Lax` y ausencia de CORS. Un formulario entre sitios
      solo puede enviar urlencoded/multipart/text-plain (415) y un `fetch` entre orígenes con JSON exige
      un preflight que fallaría sin cabeceras CORS.
@@ -159,19 +165,23 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
   - Eventos: `origin_rejected`, `unsupported_media_type`, `validation_failed`,
     `register_email_taken`, `register_password_too_common`, `register_succeeded`,
     `login_succeeded`, `login_failed`, `logout_succeeded`, `csrf_rejected`, `rate_limited`,
-    `session_revocation_failed`, `session_purged` y `session_purge_failed`.
+    `session_revocation_failed`, `session_purged`, `session_purge_failed`,
+    `verification_email_sent`, `verification_email_skipped`, `verification_email_failed`,
+    `verification_resend_failed`, `email_verified` y `verification_token_rejected`.
 
 ### Etapa 4: sesión, login, logout, límites y limpieza
 
 - **Rutas**:
 
-  | Ruta                      | Acceso                | Protecciones                                          |
-  | ------------------------- | --------------------- | ----------------------------------------------------- |
-  | `GET /api/health`         | Pública               | —                                                     |
-  | `POST /api/auth/register` | Pública (crea sesión) | `Origin`, límite por IP, JSON, Zod                    |
-  | `POST /api/auth/login`    | Pública (crea sesión) | `Origin`, límites por IP y por correo + IP, JSON, Zod |
-  | `GET /api/auth/session`   | Sesión válida         | `requireAuth` (método seguro: sin CSRF)               |
-  | `POST /api/auth/logout`   | Sesión válida         | `Origin`, `requireAuth`, `requireCsrf`                |
+  | Ruta                                 | Acceso                | Protecciones                                          |
+  | ------------------------------------ | --------------------- | ----------------------------------------------------- |
+  | `GET /api/health`                    | Pública               | —                                                     |
+  | `POST /api/auth/register`            | Pública (crea cuenta) | `Origin`, límite por IP, JSON, Zod                    |
+  | `POST /api/auth/login`               | Pública (crea sesión) | `Origin`, límites por IP y por correo + IP, JSON, Zod |
+  | `POST /api/auth/verify-email`        | Pública               | `Origin`, límite por IP, JSON, Zod                    |
+  | `POST /api/auth/verification/resend` | Pública               | `Origin`, límites por IP y por correo + IP, JSON, Zod |
+  | `GET /api/auth/session`              | Sesión válida         | `requireAuth` (método seguro: sin CSRF)               |
+  | `POST /api/auth/logout`              | Sesión válida         | `Origin`, `requireAuth`, `requireCsrf`                |
 
 - **Lectura de la cookie** (`http/requestCookies.ts`): solo el nombre exacto del entorno
   (`dogapp_sid` o `__Host-dogapp_sid`); la cookie del otro entorno y los nombres parecidos se
@@ -193,17 +203,18 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
   falla la base de datos: 500 genérico y la cookie **se conserva** (el cliente no debe creer que cerró
   sesión cuando sigue viva en el servidor; puede reintentar). Sin sesión válida: 401 y se borra la
   cookie obsoleta.
-- **Revocación de la sesión previa**: tras un registro o login **correcto**, si la petición traía una
+- **Revocación de la sesión previa**: tras un login **correcto** (el registro ya no crea sesión), si la petición traía una
   cookie bien formada, se revoca esa sesión. Es de mejor esfuerzo y se ejecuta **después** de crear la
   sesión nueva (ya confirmada): si falla, la operación sigue siendo un éxito (devolver 500 sería
   ambiguo porque la cuenta y la sesión nuevas ya existen), se registra `session_revocation_failed`
   con el código del error, y la sesión anterior, del propio cliente, caduca por sí sola. Nunca se
-  revoca con un login o registro fallido ni antes de tener credenciales válidas. No requirió cambios
+  revoca con un login fallido (tampoco con uno de una cuenta sin verificar) ni antes de tener credenciales válidas. No requirió cambios
   en el servicio ni en sus transacciones; una revocación atómica con la creación sería posible dentro
   de una transacción del servicio, pero hoy no compensa el cambio.
 - **Rate limiting** (`middleware/rateLimit.ts`, `express-rate-limit`): 5 registros/hora por IP; 10
   peticiones de login/15 min por IP; 5 **fallos** de login/15 min por correo + IP (un login correcto no
-  consume cupo). 429 genérico `RATE_LIMITED` con `Retry-After` y cabeceras `RateLimit` /
+  consume cupo); además, para la verificación: 5 reenvíos/hora por IP, 3 reenvíos/hora por correo + IP
+  (cuentan todas las peticiones, también las aceptadas) y 10 confirmaciones/15 min por IP. 429 genérico `RATE_LIMITED` con `Retry-After` y cabeceras `RateLimit` /
   `RateLimit-Policy`. Los límites por IP van antes de analizar el cuerpo; las IPv6 se agrupan por
   subred. Las peticiones rechazadas por `Origin` no consumen cupo.
   - **Limitaciones**: el almacén es en memoria y por proceso (se vacía al reiniciar y no se comparte
@@ -227,27 +238,90 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
   registro o login cuesta unos 80 ms de CPU y 64 MiB (el pool de hilos de libuv limita a 4 los hashes
   simultáneos).
 
-## Verificación de cuentas por correo (diseño previsto, Etapa 5; sin implementar)
+## Verificación de cuentas por correo (Fase 1, Etapa 5)
 
-El modelo actual (`users`: `id`, `email`, `password_hash`, fechas) **no tiene estado de
-verificación**. Incorporarla es una ampliación aditiva, sin rehacer el registro ni el login:
+Implementada. Una cuenta no verificada **no tiene sesión ni puede obtenerla**, y su sesión, si de algún
+modo existiera, nunca se resuelve.
 
-- **Migración** (una sola, nueva; las migraciones aplicadas no se editan): `users.email_verified_at
-timestamptz NULL` (nulo = no verificada) y una tabla de tokens de verificación con el SHA-256 del
-  token (`bytea`, clave primaria), `user_id` con `ON DELETE CASCADE`, el correo a verificar,
-  `created_at`, `expires_at` y `consumed_at`. Un solo token activo por usuario, de un único uso y
-  con caducidad corta; el token son 32 bytes aleatorios y en la base de datos solo se guarda su hash.
-  La verificación se hará con `POST` (no `GET`) para que los previsualizadores de enlaces no la
-  consuman.
-- **Cuándo**: como Etapa 5, justo después de esta y **antes de la primera función privada (Fase 2)**.
-- **Qué cambia entonces**: la consulta de sesión y los DTO incorporan `emailVerified` (campo nuevo);
-  el registro dejará de revelar si un correo existe (hoy responde 409, aceptado hasta entonces) y
-  avisará por correo; hará falta un proveedor de envío (decisión pendiente, Fase 6) y, en desarrollo,
-  un transporte que escriba en consola.
-- **Garantía de acceso**: una cuenta no verificada podrá iniciar sesión y consultar su estado, pero
-  **no acceder a funciones privadas**. Las rutas privadas se montarán con una única cadena
-  (`requireAuth` → `requireCsrf` → `requireVerified`), de modo que añadir la última guarda sea
-  tocar un solo sitio, con un test de que ninguna ruta privada se monta sin ella.
+### Flujo
+
+1. `POST /api/auth/register` crea la cuenta sin verificar y su token en una única transacción, y envía
+   el correo. Responde 201 `{ user, emailSent }`, **sin sesión ni cookie**.
+2. El correo lleva el enlace `APP_ORIGIN/verify-email#token=...`. El token va en el **fragmento**: el
+   navegador no lo envía al servidor ni en `Referer`, y no queda en los logs de acceso.
+3. La página `/verify-email` del cliente lee el token, lo borra de la barra de direcciones y pide una
+   **acción explícita** (botón). Abrir o escanear el enlace (antivirus, previsualizadores) no consume
+   nada. Solo el `POST /api/auth/verify-email` consume el token; por `GET` esa ruta no existe (404).
+4. La confirmación marca `users.email_verified_at` y consume el token **en una sola transacción**.
+   Responde 200 `{ verified: true }`, sin sesión: la persona inicia sesión después.
+5. Enlace inválido, desconocido, ya usado, invalidado por un reenvío o caducado: **la misma respuesta**,
+   400 `INVALID_VERIFICATION_TOKEN`.
+
+### Modelo de datos (migración `add-email-verification`)
+
+- `users.email_verified_at timestamptz NULL` (nulo = sin verificar). Las cuentas existentes quedan sin
+  verificar.
+- `email_verification_tokens`: `token_hash bytea` (SHA-256, 32 bytes; clave primaria), `user_id` con
+  `ON DELETE CASCADE`, `created_at`, `expires_at` y `consumed_at`, con restricciones de longitud del
+  hash y de coherencia de fechas. **Solo se guarda el hash**: el token en claro únicamente existe en el
+  correo.
+- Índice único parcial: **como máximo un token sin consumir por usuario**.
+- `down` protegido: bloquea las tablas y se niega a revertir si hay tokens o usuarios verificados
+  (se perdería el estado de verificación); nunca usa `CASCADE`.
+
+### Garantías de seguridad
+
+- **Token**: 32 bytes del CSPRNG en base64url; 24 horas de validez calculadas con el reloj de
+  PostgreSQL; un solo uso.
+- **Consumo atómico**: `UPDATE ... WHERE consumed_at IS NULL AND expires_at > now() RETURNING user_id`;
+  dos confirmaciones simultáneas del mismo token no pueden tener éxito ambas (probado con 10
+  peticiones concurrentes).
+- **Reenvío**: bloquea la fila del usuario (`FOR UPDATE`), respeta un enfriamiento de 60 s, elimina los
+  tokens anteriores sin consumir e inserta el nuevo. Los enlaces anteriores quedan inservibles y
+  solicitudes simultáneas no pueden dejar dos enlaces válidos.
+- **Reenvío genérico**: `POST /api/auth/verification/resend` responde siempre 202
+  `{ status: "accepted" }`, exista o no la cuenta y esté o no verificada, **antes** de hacer ningún
+  trabajo; la consulta, el token y el envío ocurren en segundo plano. Ni el cuerpo, ni las cabeceras ni
+  el tiempo de respuesta revelan si un correo está registrado. Un fallo en segundo plano solo se
+  registra (código del error).
+- **Login**: con la contraseña correcta y el correo sin verificar → 403 `EMAIL_NOT_VERIFIED`, sin
+  sesión; con la contraseña incorrecta o una cuenta inexistente → 401 `INVALID_CREDENTIALS`. Solo
+  quien conoce la contraseña ve la diferencia.
+- **Barrera común**: `findValidByHash` exige `email_verified_at IS NOT NULL`, así que **toda ruta
+  autenticada presente y futura** rechaza las sesiones de cuentas sin verificar.
+- **Límites** (en memoria, por proceso): reenvío 5/hora por IP y 3/hora por correo + IP; confirmación
+  10/15 min por IP.
+
+### Fallo del proveedor y política de reintentos
+
+- El token se crea en la misma transacción que la cuenta y el correo se envía **después de confirmarla**.
+  Si el proveedor falla, no se deshace nada: la cuenta existe sin verificar y el registro responde
+  `emailSent: false`.
+- **No hay reintentos automáticos** (evitan correos duplicados y tormentas contra un proveedor caído).
+  La recuperación la inicia la persona con el reenvío, que invalida el token que nunca llegó. Tras un
+  fallo hay que esperar el enfriamiento de 60 s.
+- Cada envío tiene un tiempo límite de 10 s.
+- Sin `RESEND_API_KEY` y `EMAIL_FROM` (solo se permite fuera de producción) no se envía nada, ni se
+  hacen llamadas de red ni se escribe el mensaje en el log (contiene el enlace): se registra
+  `verification_email_skipped` y el registro responde `emailSent: false`.
+
+### Correo (Resend)
+
+- `email/mailer.ts` define la interfaz `Mailer`; `email/resendMailer.ts` es el adaptador del SDK oficial
+  `resend` (6.32.1). Los tests usan siempre un proveedor simulado o la red simulada.
+- El SDK imprime con `console.error` el cuerpo de los errores de la API fuera de producción (puede
+  contener direcciones de correo): el adaptador desactiva ese método y un test lo comprueba.
+- Plantilla: `email/verificationEmail.ts` (HTML con tablas y estilos en línea, sin JavaScript, y
+  versión de texto). El logotipo es opcional y se toma de `EMAIL_LOGO_URL` (URL pública https); sin él,
+  la cabecera muestra el nombre de la marca como texto. No se usan imágenes locales.
+
+### Fuera de alcance de esta etapa
+
+- Cambio de correo electrónico (si se añade, deberá reiniciar la verificación).
+- Registro "sin enumeración": el registro sigue respondiendo 409 `EMAIL_TAKEN` (riesgo aceptado). Ahora
+  es posible responder siempre igual y avisar por correo a las cuentas existentes; requiere una plantilla
+  de "ya tienes una cuenta" y es una decisión pendiente de aprobación.
+- Recuperación de contraseña.
 
 ## Pendiente para fases posteriores
 

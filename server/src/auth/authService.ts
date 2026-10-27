@@ -11,6 +11,8 @@ import {
   type NewSessionId,
 } from './sessionTokens.js';
 import type { UserRepository } from './userRepository.js';
+import type { VerificationTokenRepository } from './verificationTokenRepository.js';
+import { generateVerificationToken, hashVerificationToken } from './verificationTokens.js';
 
 // Servicio de autenticación: sin Express, cookies ni CSRF HTTP. Los resultados esperados (correo
 // repetido, credenciales inválidas, contraseña común) son valores devueltos; los fallos de
@@ -29,13 +31,18 @@ export interface IssuedSession {
   expiresAt: Date;
 }
 
+// El registro NO crea sesión: la cuenta queda pendiente de verificar el correo. El token de
+// verificación en claro solo sale del servicio aquí, para enviarlo por correo (en la base de datos
+// solo existe su hash); quien lo reciba no debe registrarlo ni devolverlo en ninguna respuesta.
 export type RegisterResult =
-  | { ok: true; user: AuthUser; session: IssuedSession }
+  | { ok: true; user: AuthUser; verificationToken: string }
   | { ok: false; error: 'EMAIL_TAKEN' | 'PASSWORD_TOO_COMMON' };
 
+// EMAIL_NOT_VERIFIED solo se devuelve cuando la contraseña ES correcta (nunca para credenciales
+// erróneas ni cuentas inexistentes, que siguen siendo INVALID_CREDENTIALS) y no crea sesión.
 export type LoginResult =
   | { ok: true; user: AuthUser; session: IssuedSession }
-  | { ok: false; error: 'INVALID_CREDENTIALS' };
+  | { ok: false; error: 'INVALID_CREDENTIALS' | 'EMAIL_NOT_VERIFIED' };
 
 export interface ResolvedSession {
   user: AuthUser;
@@ -56,6 +63,7 @@ export interface AuthService {
 export interface AuthRepositories {
   users: UserRepository;
   sessions: SessionRepository;
+  verificationTokens: VerificationTokenRepository;
 }
 
 export interface PasswordHasher {
@@ -75,6 +83,7 @@ export interface AuthServiceDeps {
   isCommonPassword?: (password: string) => boolean;
   createSessionId?: () => NewSessionId;
   generateCsrfToken?: () => string;
+  generateVerificationToken?: () => string;
   // Recibe mensajes sin datos sensibles. Un fallo del logger nunca interrumpe la autenticación.
   logError?: (message: string) => void;
 }
@@ -98,6 +107,7 @@ export const createAuthService = async (deps: AuthServiceDeps): Promise<AuthServ
   const checkCommonPassword = deps.isCommonPassword ?? isCommonPassword;
   const newSessionId = deps.createSessionId ?? createSessionId;
   const newCsrfToken = deps.generateCsrfToken ?? generateCsrfToken;
+  const newVerificationToken = deps.generateVerificationToken ?? generateVerificationToken;
 
   const logError = (message: string): void => {
     try {
@@ -129,12 +139,17 @@ export const createAuthService = async (deps: AuthServiceDeps): Promise<AuthServ
       // 2. Argon2id fuera de la transacción: no se retiene una conexión del pool durante el cálculo.
       const passwordHash = await hasher.hash(password);
 
-      // 3. Usuario y sesión son atómicos: si algo falla no queda un usuario sin sesión.
-      return deps.runInTransaction<RegisterResult>(async ({ users, sessions }) => {
+      // 3. Usuario (sin verificar) y token de verificación son atómicos: si algo falla no queda un
+      //    usuario sin token. No se crea ninguna sesión.
+      return deps.runInTransaction<RegisterResult>(async ({ users, verificationTokens }) => {
         const user = await users.create({ email, passwordHash });
         if (!user) return { ok: false, error: 'EMAIL_TAKEN' };
-        const session = await issueSession(sessions, user.id);
-        return { ok: true, user: { id: user.id, email: user.email }, session };
+        const verificationToken = newVerificationToken();
+        await verificationTokens.create({
+          tokenHash: hashVerificationToken(verificationToken),
+          userId: user.id,
+        });
+        return { ok: true, user: { id: user.id, email: user.email }, verificationToken };
       });
     },
 
@@ -144,6 +159,10 @@ export const createAuthService = async (deps: AuthServiceDeps): Promise<AuthServ
       // Siempre se verifica un hash (el real o el señuelo) y ambos fallos devuelven lo mismo.
       const valid = await hasher.verify(credentials?.passwordHash ?? decoyHash, password);
       if (!credentials || !valid) return { ok: false, error: 'INVALID_CREDENTIALS' };
+
+      // Contraseña correcta pero correo sin verificar: no hay sesión ni rehash. Es el único caso en
+      // que la respuesta difiere, y solo lo ve quien conoce la contraseña.
+      if (!credentials.emailVerified) return { ok: false, error: 'EMAIL_NOT_VERIFIED' };
 
       // Identificador nuevo en cada login (anti-fijación de sesión).
       const session = await issueSession(deps.sessions, credentials.id);

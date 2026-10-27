@@ -31,6 +31,12 @@ export interface RateLimitSettings {
   loginPerIp: RateLimitRule;
   // Intentos de login FALLIDOS por combinación correo + IP (un login correcto no consume cupo).
   loginFailuresPerEmailIp: RateLimitRule;
+  // Reenvíos de la verificación de correo por IP y por correo + IP (cuentan todas las peticiones,
+  // incluso las "aceptadas": evitan usar el reenvío para inundar de correos una bandeja).
+  resendPerIp: RateLimitRule;
+  resendPerEmailIp: RateLimitRule;
+  // Confirmaciones de verificación por IP (el token tiene 256 bits: esto solo acota el abuso).
+  verifyPerIp: RateLimitRule;
 }
 
 const MINUTE_MS = 60 * 1000;
@@ -39,6 +45,9 @@ export const DEFAULT_RATE_LIMITS: RateLimitSettings = {
   registerPerIp: { windowMs: 60 * MINUTE_MS, limit: 5 },
   loginPerIp: { windowMs: 15 * MINUTE_MS, limit: 10 },
   loginFailuresPerEmailIp: { windowMs: 15 * MINUTE_MS, limit: 5 },
+  resendPerIp: { windowMs: 60 * MINUTE_MS, limit: 5 },
+  resendPerEmailIp: { windowMs: 60 * MINUTE_MS, limit: 3 },
+  verifyPerIp: { windowMs: 15 * MINUTE_MS, limit: 10 },
 };
 
 export interface RateLimiters {
@@ -47,6 +56,10 @@ export interface RateLimiters {
   loginIp: RequestHandler;
   // Se monta DESPUÉS de analizar el cuerpo (usa el correo) y antes de la validación completa.
   loginEmailIp: RequestHandler;
+  // Verificación de correo: el de IP va antes de analizar el cuerpo; el de correo + IP, después.
+  resendIp: RequestHandler;
+  resendEmailIp: RequestHandler;
+  verifyIp: RequestHandler;
 }
 
 export interface RateLimiterDependencies {
@@ -120,5 +133,13 @@ export const createRateLimiters = (
       skipSuccessfulRequests: true,
       withEmailId: true,
     }),
+    resendIp: build('resend_ip', settings.resendPerIp, { key: clientKey }),
+    // Cuentan TODAS las peticiones: una respuesta 202 no libera cupo.
+    resendEmailIp: build('resend_email_ip', settings.resendPerEmailIp, {
+      key: (req) => `${emailOf(req) ?? ''}|${clientKey(req)}`,
+      skip: (req) => emailOf(req) === undefined,
+      withEmailId: true,
+    }),
+    verifyIp: build('verify_ip', settings.verifyPerIp, { key: clientKey }),
   };
 };

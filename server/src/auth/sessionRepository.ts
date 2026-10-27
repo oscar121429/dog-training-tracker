@@ -26,7 +26,9 @@ export interface SessionRepository {
     userId: string;
     csrfToken: string;
   }): Promise<{ createdAt: Date; expiresAt: Date }>;
-  // Solo devuelve sesiones válidas: expires_at > now() Y last_activity_at > now() - 7 días.
+  // Solo devuelve sesiones válidas: expires_at > now() Y last_activity_at > now() - 7 días, Y de
+  // un usuario con el correo verificado. Esto último es la barrera común de toda ruta autenticada:
+  // aunque por algún error existiera una sesión de una cuenta sin verificar, nunca se resuelve.
   findValidByHash(idHash: Buffer): Promise<SessionRecord | null>;
   // Actualiza last_activity_at si han pasado más de 5 minutos. Repite las condiciones de validez en
   // el propio UPDATE: no reactiva sesiones caducadas ni siquiera entre la lectura y la escritura, y
@@ -68,7 +70,8 @@ export const createSessionRepository = (db: Queryable): SessionRepository => ({
        JOIN users u ON u.id = s.user_id
        WHERE s.id_hash = $1
          AND s.expires_at > now()
-         AND s.last_activity_at > now() - make_interval(secs => $2)`,
+         AND s.last_activity_at > now() - make_interval(secs => $2)
+         AND u.email_verified_at IS NOT NULL`,
       [idHash, SESSION_IDLE_TIMEOUT_SECONDS, SESSION_ACTIVITY_UPDATE_INTERVAL_SECONDS],
     );
     const row = result.rows[0];

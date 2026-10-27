@@ -1,6 +1,6 @@
 import type pg from 'pg';
-import { withTransaction } from '../db/transaction.js';
 import { createAuthService, type AuthService, type AuthServiceDeps } from './authService.js';
+import { createPostgresTransactionRunner } from './postgresTransaction.js';
 import { createSessionRepository } from './sessionRepository.js';
 import { createUserRepository } from './userRepository.js';
 
@@ -13,9 +13,6 @@ export const createPostgresAuthService = (
   createAuthService({
     users: createUserRepository(pool),
     sessions: createSessionRepository(pool),
-    runInTransaction: (fn) =>
-      withTransaction(pool, (client) =>
-        fn({ users: createUserRepository(client), sessions: createSessionRepository(client) }),
-      ),
+    runInTransaction: createPostgresTransactionRunner(pool),
     ...overrides,
   });

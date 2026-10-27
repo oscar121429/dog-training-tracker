@@ -1,11 +1,17 @@
 import {
   loginRequestSchema,
   registerRequestSchema,
+  resendVerificationRequestSchema,
+  verifyEmailRequestSchema,
   type ApiErrorResponse,
   type AuthSessionResponse,
+  type RegisterResponse,
+  type ResendVerificationRequest,
+  type VerifyEmailResponse,
 } from '@dog-training/shared';
 import { Router, type Request, type RequestHandler } from 'express';
 import type { AuthService } from '../auth/authService.js';
+import type { VerificationService } from '../auth/verificationService.js';
 import type { HttpConfig } from '../config/http.js';
 import { readSessionCookie } from '../http/requestCookies.js';
 import { clearSessionCookie, setSessionCookie } from '../http/sessionCookie.js';
@@ -18,11 +24,14 @@ import { withValidatedBody } from '../middleware/validateBody.js';
 
 export interface AuthRouterDependencies {
   authService: AuthService;
+  verificationService: VerificationService;
   httpConfig: HttpConfig;
   logger: SecurityLogger;
   emailLogId: EmailLogId;
   // Límite de fallos de login por correo + IP. Va después de analizar el cuerpo (usa el correo).
   loginEmailIpLimiter: RequestHandler;
+  // Límite de reenvíos de verificación por correo + IP (cuenta todas las peticiones).
+  resendEmailIpLimiter: RequestHandler;
 }
 
 const emailTakenError: ApiErrorResponse = {
@@ -41,20 +50,38 @@ const invalidCredentialsError: ApiErrorResponse = {
   error: { code: 'INVALID_CREDENTIALS', message: 'Correo o contraseña incorrectos' },
 };
 
+// Contraseña correcta pero correo sin verificar. Genérico: no revela nada más de la cuenta.
+const emailNotVerifiedError: ApiErrorResponse = {
+  error: {
+    code: 'EMAIL_NOT_VERIFIED',
+    message: 'Debes verificar tu correo electrónico antes de iniciar sesión',
+  },
+};
+
+// Enlace inválido, caducado, ya usado o invalidado por un reenvío: indistinguibles.
+const invalidVerificationTokenError: ApiErrorResponse = {
+  error: {
+    code: 'INVALID_VERIFICATION_TOKEN',
+    message: 'El enlace de verificación no es válido, ha caducado o ya se ha utilizado',
+  },
+};
+
 export const createAuthRouter = ({
   authService,
+  verificationService,
   httpConfig,
   logger,
   emailLogId,
   loginEmailIpLimiter,
+  resendEmailIpLimiter,
 }: AuthRouterDependencies): Router => {
   const router = Router();
   const requireJson = createRequireJson(logger);
   const requireAuth = createRequireAuth({ authService, httpConfig });
   const requireCsrf = createRequireCsrf(logger);
 
-  // Revoca la sesión que traiga la petición (si trae una cookie bien formada) tras un registro o login
-  // CORRECTO, para no dejar sesiones huérfanas en el servidor cuando el navegador sobrescribe la
+  // Revoca la sesión que traiga la petición (si trae una cookie bien formada) tras un login
+  // CORRECTO (el registro ya no crea sesión), para no dejar sesiones huérfanas en el servidor cuando el navegador sobrescribe la
   // cookie. Es de mejor esfuerzo y NUNCA lanza:
   //  - Se ejecuta DESPUÉS de crear la sesión nueva (que ya está confirmada): si la revocación falla,
   //    la respuesta sigue siendo el éxito de la operación (devolver un 500 sería ambiguo, porque la
@@ -72,6 +99,18 @@ export const createAuthRouter = ({
         ...requestLogFields(req),
         errorCode: errorCodeOf(error),
       });
+    }
+  };
+
+  // deliver nunca debería lanzar; si lo hiciera, la cuenta ya está creada y no se pierde: se informa
+  // de que el correo no salió y la persona puede pedir el reenvío.
+  const deliverVerificationEmail = async (
+    input: Parameters<VerificationService['deliver']>[0],
+  ): Promise<boolean> => {
+    try {
+      return (await verificationService.deliver(input)).delivered;
+    } catch {
+      return false;
     }
   };
 
@@ -100,14 +139,19 @@ export const createAuthRouter = ({
         }
       }
 
-      // Solo tras confirmarse el registro: el identificador de sesión viaja ÚNICAMENTE en la cookie
-      // HttpOnly. El cuerpo lleva el usuario público y el token CSRF, nunca el identificador.
-      setSessionCookie(res, httpConfig.sessionCookie, result.session);
-      const response: AuthSessionResponse = {
+      // La cuenta existe (sin verificar) y su token de verificación también: ambos se crearon en una
+      // sola transacción. El registro NO crea sesión ni cookie. Ahora se envía el correo; un fallo
+      // del proveedor no deshace nada (deliver nunca lanza): la respuesta indica emailSent=false y
+      // la persona puede pedir el reenvío. El token en claro solo viaja en el correo.
+      const emailSent = await deliverVerificationEmail({
+        userId: result.user.id,
+        email: result.user.email,
+        token: result.verificationToken,
+      });
+      const response: RegisterResponse = {
         user: { id: result.user.id, email: result.user.email },
-        csrfToken: result.session.csrfToken,
+        emailSent,
       };
-      await revokePreviousSession(req);
       logger.log('register_succeeded', {
         ...requestLogFields(req),
         status: 201,
@@ -128,13 +172,16 @@ export const createAuthRouter = ({
       const result = await authService.login(body);
 
       if (!result.ok) {
+        // EMAIL_NOT_VERIFIED solo llega con la contraseña correcta: 403, sin sesión ni cookie.
+        const unverified = result.error === 'EMAIL_NOT_VERIFIED';
+        const status = unverified ? 403 : 401;
         logger.log('login_failed', {
           ...requestLogFields(req),
-          status: 401,
+          status,
           ip: req.ip,
           emailId: emailLogId(body.email),
         });
-        res.status(401).json(invalidCredentialsError);
+        res.status(status).json(unverified ? emailNotVerifiedError : invalidCredentialsError);
         return;
       }
 
@@ -152,6 +199,50 @@ export const createAuthRouter = ({
       });
       res.status(200).json(response);
     }),
+  );
+
+  // Confirmación de la verificación: acción EXPLÍCITA (POST) desde la página intermedia del cliente,
+  // para que abrir o escanear el enlace del correo no consuma el token. Ruta anónima: Origin exacto,
+  // JSON, límite por IP y Zod. No crea sesión: la persona inicia sesión después. Enlace inválido,
+  // caducado, ya usado o invalidado: una única respuesta.
+  router.post(
+    '/verify-email',
+    requireJson,
+    withValidatedBody(verifyEmailRequestSchema, logger, async (body, req, res) => {
+      const result = await verificationService.verify(body.token);
+
+      if (!result.ok) {
+        logger.log('verification_token_rejected', { ...requestLogFields(req), status: 400 });
+        res.status(400).json(invalidVerificationTokenError);
+        return;
+      }
+
+      logger.log('email_verified', {
+        ...requestLogFields(req),
+        status: 200,
+        userId: result.userId,
+      });
+      const response: VerifyEmailResponse = { verified: true };
+      res.status(200).json(response);
+    }),
+  );
+
+  // Reenvío de la verificación. GENÉRICO: siempre 202 con el mismo cuerpo, exista o no la cuenta,
+  // esté verificada o no, y se responde ANTES de hacer nada (el trabajo va en segundo plano), así que
+  // ni el contenido ni el tiempo de respuesta revelan si un correo está registrado. Límites: por IP
+  // (antes de analizar el cuerpo) y por correo + IP, además del enfriamiento por usuario del servicio.
+  router.post(
+    '/verification/resend',
+    requireJson,
+    resendEmailIpLimiter,
+    withValidatedBody(
+      resendVerificationRequestSchema,
+      logger,
+      (body: ResendVerificationRequest, _req, res) => {
+        verificationService.requestResend(body.email);
+        res.status(202).json({ status: 'accepted' });
+      },
+    ),
   );
 
   // Sesión actual. Método seguro: sin CSRF. 200 con el usuario y el token CSRF si hay sesión válida;

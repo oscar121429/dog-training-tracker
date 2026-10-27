@@ -82,7 +82,8 @@ garantiza el aislamiento de datos entre usuarios.
    PostgreSQL en la Fase 6 si hace falta). Límites **por IP** y **por combinación correo/IP**, sin
    bloqueo de cuentas. `TRUST_PROXY` desactivado por defecto y configurable al desplegar.
 7. **Registro con correo ya existente**: responde `409 EMAIL_TAKEN`. Se acepta que permite
-   enumerar cuentas (mitigado por el rate limiting) hasta que exista verificación por correo. El
+   enumerar cuentas (mitigado por el rate limiting) hasta que el registro responda siempre igual
+   (la verificación por correo ya existe; ver "Avance"). El
    **login** sí es genérico (`INVALID_CREDENTIALS`) y con tiempos equivalentes.
 8. **Usuario**: solo correo (`citext`, único) y contraseña; el nombre se añade después.
 9. **Registro de seguridad**: se registran fallos de login y límites alcanzados con un identificador
@@ -101,23 +102,23 @@ garantiza el aislamiento de datos entre usuarios.
 - [x] Tests de integración del esquema (`usersSessionsSchema.int.test.ts`).
 - [x] Fundamentos sin HTTP (`server/src/auth/`): hash Argon2id, lista de contraseñas comunes,
       identificador de sesión y token CSRF, y política de sesión (30 días / 7 días / 5 minutos).
-      Por ahora solo se usan desde `POST /api/auth/register`; parámetros en `docs/architecture.md`.
+      Se usan desde las rutas de autenticación; parámetros en `docs/architecture.md`.
 - [x] Repositorios de usuarios y sesiones y servicio de autenticación (`register`, `login`, `logout`,
       `resolveSession`), con transacciones y caducidad por el reloj de PostgreSQL; detalle en
-      `docs/architecture.md`. Solo `register` tiene ruta HTTP todavía.
+      `docs/architecture.md`.
 - [x] Seguridad HTTP del registro (Etapa 3): `APP_ORIGIN` validado, Helmet con CSP de API JSON,
       `Cache-Control: no-store` en `/api/auth`, comprobación exacta de `Origin` en los métodos que
       cambian estado (antes de procesar el cuerpo), `Content-Type: application/json` obligatorio,
       validación Zod con errores seguros (`details`), escritura de la cookie de sesión
       (`dogapp_sid` / `__Host-dogapp_sid`, persistente) y registro de seguridad con lista blanca.
-- [x] `POST /api/auth/register` (201 con cookie; 409 correo duplicado; 400 contraseña común o
+- [x] `POST /api/auth/register` (201 **sin sesión ni cookie**, con `emailSent`; 409 correo duplicado; 400 contraseña común o
       cuerpo inválido; 403 `Origin`; 415 tipo de contenido; 500 genérico), con tests unitarios y de
       integración.
 - [x] Autenticación HTTP completa (Etapa 4): lectura estricta de la cookie (rechaza duplicadas,
       malformadas, no canónicas y la del otro entorno), `requireAuth`, `requireCsrf` (`X-CSRF-Token`
       comparado en tiempo constante, además de `Origin` exacto), `POST /api/auth/login` (respuesta
       idéntica para cuenta inexistente y contraseña incorrecta), `GET /api/auth/session`,
-      `POST /api/auth/logout` y revocación de la sesión previa del navegador al registrarse o iniciar
+      `POST /api/auth/logout` y revocación de la sesión previa del navegador al iniciar
       sesión. Con tests unitarios y de integración.
 - [x] Rate limiting en memoria: 5 registros/hora por IP, 10 peticiones de login/15 min por IP y 5
       fallos/15 min por correo + IP (429 genérico con `Retry-After` y cabeceras estándar), y
@@ -132,9 +133,28 @@ garantiza el aislamiento de datos entre usuarios.
 - [x] Tests de autenticación y de aislamiento entre usuarios y sesiones (cookies, CSRF cruzado,
       revocación). El aislamiento de datos de negocio se probará con las primeras funciones privadas
       (Fase 2).
-- [ ] Verificación de cuentas por correo (Etapa 5, antes de las primeras funciones privadas). Diseño
-      previsto en `docs/architecture.md`; no hay migración ni envío de correos todavía.
-- [ ] Interfaz mínima (registro, login y página protegida).
+- [x] Verificación de cuentas por correo (Etapa 5), con tests unitarios y de integración:
+  - Migración reversible `add-email-verification` (`users.email_verified_at` y tabla de tokens con
+    solo el hash SHA-256, un único token activo por usuario, `down` protegido). **Aplicada y probada
+    solo en `dogapp_test`; no aplicada en `dogapp_dev`.**
+  - El registro crea la cuenta sin verificar y no crea sesión; el login rechaza (403
+    `EMAIL_NOT_VERIFIED`) a las cuentas sin verificar con la contraseña correcta; una sesión de una
+    cuenta sin verificar nunca se resuelve.
+  - `POST /api/auth/verify-email` (acción explícita, nunca por GET; token de 24 h, un solo uso,
+    consumo atómico) y `POST /api/auth/verification/resend` (genérico, en segundo plano, con
+    enfriamiento de 60 s, invalida los enlaces anteriores y con límites de peticiones).
+  - Correo HTML y de texto de Evolución Canina, enviado mediante la interfaz `Mailer` (adaptador de
+    Resend, desactivado si no hay credenciales).
+  - Página `/verify-email` del cliente (el token viaja en el fragmento de la URL).
+- [ ] **Configurar Resend para poder probar el envío real** (no hecho): cuenta y clave de API, dominio
+      remitente verificado (SPF/DKIM), `EMAIL_FROM`, y, para mostrar el logotipo, una URL pública https en
+      `EMAIL_LOGO_URL`. Ver README. No se ha enviado ningún correo real. El logotipo real de Evolución
+      Canina aún no está en el proyecto: hay que preparar el recurso (URL pública https) antes de enviar
+      correos reales; mientras tanto la cabecera del correo usa el nombre como texto.
+- [ ] Decidir si el registro pasa a responder siempre igual (sin revelar si un correo existe) y avisa por
+      correo a las cuentas existentes (plantilla "ya tienes una cuenta"). Hoy responde 409.
+- [ ] Interfaz mínima (registro, login y página protegida): solo existe la página `/verify-email`; su
+      enlace "Iniciar sesión" apunta a `/login`, que aún no existe.
 - [ ] **Antes de desplegar públicamente:** almacén compartido para los límites si hay varias
       instancias, configuración de `TRUST_PROXY` acorde a la infraestructura, política de retención
       de logs con IP y el resto de la Fase 6. La API no está lista para producción.
@@ -143,7 +163,7 @@ Detalle de las tablas: `users.updated_at` lo mantiene la aplicación (sin trigge
 `sessions.expires_at` es la caducidad absoluta (30 días) y la de inactividad (7 días) se calcula con
 `last_activity_at`.
 
-**Fuera de alcance (no implementar)**: recuperación de contraseña, verificación por correo, roles
+**Fuera de alcance (no implementar)**: recuperación de contraseña, cambio de correo, roles
 administrativos y bloqueo de cuenta.
 
 **Criterios de aceptación**

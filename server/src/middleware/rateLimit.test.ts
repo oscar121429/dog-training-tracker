@@ -12,6 +12,9 @@ const settingsWith = (overrides: Partial<RateLimitSettings> = {}): RateLimitSett
   registerPerIp: { windowMs: LONG, limit: 2 },
   loginPerIp: { windowMs: LONG, limit: 3 },
   loginFailuresPerEmailIp: { windowMs: LONG, limit: 2 },
+  resendPerIp: { windowMs: LONG, limit: 2 },
+  resendPerEmailIp: { windowMs: LONG, limit: 2 },
+  verifyPerIp: { windowMs: LONG, limit: 2 },
   ...overrides,
 });
 
@@ -24,7 +27,17 @@ const setup = (options: { settings?: RateLimitSettings; trustProxy?: false | num
   app.post('/register', limiters.registerIp, (_req, res) => {
     res.status(201).json({ ok: true });
   });
+  app.post('/resend-ip', limiters.resendIp, (_req, res) => {
+    res.status(202).json({ status: 'accepted' });
+  });
+  app.post('/verify-ip', limiters.verifyIp, (_req, res) => {
+    res.status(400).json({});
+  });
   app.use(express.json());
+  // Reenvío simulado: SIEMPRE 202 (exista o no la cuenta), como el real.
+  app.post('/resend', limiters.resendEmailIp, (_req, res) => {
+    res.status(202).json({ status: 'accepted' });
+  });
   app.post('/login-ip', limiters.loginIp, (_req, res) => {
     res.status(200).json({ ok: true });
   });
@@ -45,11 +58,14 @@ afterEach(() => {
 });
 
 describe('valores por defecto', () => {
-  it('son los aprobados: 5 registros/hora por IP, 10 logins/15 min por IP, 5 fallos/15 min por correo+IP', () => {
+  it('son los aprobados: 5 registros/hora por IP, 10 logins/15 min por IP, 5 fallos/15 min por correo+IP, 5 reenvíos/hora por IP, 3 por correo+IP y 10 verificaciones/15 min por IP', () => {
     expect(DEFAULT_RATE_LIMITS).toEqual({
       registerPerIp: { windowMs: 3_600_000, limit: 5 },
       loginPerIp: { windowMs: 900_000, limit: 10 },
       loginFailuresPerEmailIp: { windowMs: 900_000, limit: 5 },
+      resendPerIp: { windowMs: 3_600_000, limit: 5 },
+      resendPerEmailIp: { windowMs: 3_600_000, limit: 3 },
+      verifyPerIp: { windowMs: 900_000, limit: 10 },
     });
   });
 });
@@ -251,5 +267,90 @@ describe('registro de los límites alcanzados', () => {
     const entry = JSON.parse(lines[0] ?? '');
     expect(entry).toMatchObject({ event: 'rate_limited', limiter: 'register_ip' });
     expect(entry).not.toHaveProperty('emailId');
+  });
+});
+
+describe('límites de la verificación de correo', () => {
+  it('reenvío por IP: tras el límite, 429 genérico con Retry-After', async () => {
+    const { app } = setup();
+
+    const statuses: number[] = [];
+    for (let i = 0; i < 3; i += 1) statuses.push((await post(app, '/resend-ip')).status);
+
+    expect(statuses).toEqual([202, 202, 429]);
+    const limited = await post(app, '/resend-ip');
+    expect(limited.body.error.code).toBe('RATE_LIMITED');
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+  });
+
+  it('reenvío por correo + IP: cuenta TODAS las peticiones, también las aceptadas (202)', async () => {
+    const { app } = setup({ trustProxy: 1 });
+    const body = { email: 'ana@example.com' };
+
+    expect((await post(app, '/resend', body, '203.0.113.1')).status).toBe(202);
+    expect((await post(app, '/resend', body, '203.0.113.1')).status).toBe(202);
+    const blocked = await post(app, '/resend', body, '203.0.113.1');
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error.code).toBe('RATE_LIMITED');
+
+    // Otro correo, u otra IP, no se ven afectados: el límite es por combinación.
+    expect((await post(app, '/resend', { email: 'luis@example.com' }, '203.0.113.1')).status).toBe(
+      202,
+    );
+    expect((await post(app, '/resend', body, '203.0.113.2')).status).toBe(202);
+  });
+
+  it('el correo se compara normalizado (mayúsculas y espacios)', async () => {
+    const { app } = setup();
+    await post(app, '/resend', { email: 'ana@example.com' });
+    await post(app, '/resend', { email: '  ANA@Example.COM ' });
+    expect((await post(app, '/resend', { email: 'Ana@example.com' })).status).toBe(429);
+  });
+
+  it('las peticiones sin un correo válido no usan este cupo (las frena la validación)', async () => {
+    const { app } = setup();
+    for (let i = 0; i < 5; i += 1) {
+      expect((await post(app, '/resend', { email: 'no-es-correo' })).status).toBe(202);
+    }
+  });
+
+  it('confirmación por IP: tras el límite, 429', async () => {
+    const { app } = setup();
+    const statuses: number[] = [];
+    for (let i = 0; i < 3; i += 1) statuses.push((await post(app, '/verify-ip')).status);
+    expect(statuses).toEqual([400, 400, 429]);
+  });
+
+  it('los tres límites son independientes entre sí y del de registro', async () => {
+    const { app } = setup();
+    await post(app, '/resend-ip');
+    await post(app, '/resend-ip');
+    expect((await post(app, '/resend-ip')).status).toBe(429);
+    expect((await post(app, '/verify-ip')).status).toBe(400);
+    expect((await post(app, '/register')).status).toBe(201);
+  });
+
+  it('registra rate_limited con el nombre del límite; el de correo + IP lleva el identificador HMAC, nunca el correo', async () => {
+    const { app, lines } = setup();
+    const body = { email: 'ana@example.com' };
+    await post(app, '/resend', body);
+    await post(app, '/resend', body);
+    await post(app, '/resend', body);
+    await post(app, '/resend-ip');
+    await post(app, '/resend-ip');
+    await post(app, '/resend-ip');
+    await post(app, '/verify-ip');
+    await post(app, '/verify-ip');
+    await post(app, '/verify-ip');
+
+    const entries = lines.map((line) => JSON.parse(line));
+    expect(entries.map((entry) => entry.limiter)).toEqual([
+      'resend_email_ip',
+      'resend_ip',
+      'verify_ip',
+    ]);
+    expect(entries[0].emailId).toBe(emailLogId('ana@example.com'));
+    expect(entries[1]).not.toHaveProperty('emailId');
+    expect(lines.join('\n')).not.toContain('ana@example.com');
   });
 });

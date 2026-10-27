@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_DEV_APP_ORIGIN, LOG_HASH_KEY_MIN_LENGTH, loadEnv } from './env.js';
 
 const base = { DATABASE_URL: 'postgresql://usuario:clave@localhost:5432/base_de_pruebas' };
+const emailVars = {
+  RESEND_API_KEY: 'r'.repeat(24),
+  EMAIL_FROM: 'Evolución Canina <hola@example.com>',
+};
 
 describe('loadEnv: APP_ORIGIN', () => {
   it('usa http://localhost:5173 por defecto fuera de producción', () => {
@@ -52,6 +56,7 @@ describe('loadEnv: APP_ORIGIN', () => {
         NODE_ENV: 'production',
         APP_ORIGIN: 'https://app.example.com',
         LOG_HASH_KEY: 'k'.repeat(32),
+        ...emailVars,
       }).APP_ORIGIN,
     ).toBe('https://app.example.com');
   });
@@ -149,7 +154,12 @@ describe('loadEnv: LOG_HASH_KEY', () => {
   });
 
   it('es obligatoria en producción', () => {
-    const production = { ...base, NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.com' };
+    const production = {
+      ...base,
+      ...emailVars,
+      NODE_ENV: 'production',
+      APP_ORIGIN: 'https://app.example.com',
+    };
     expect(() => loadEnv(production)).toThrow(/LOG_HASH_KEY: es obligatoria en producción/);
     expect(loadEnv({ ...production, LOG_HASH_KEY: key }).LOG_HASH_KEY).toBe(key);
   });
@@ -164,5 +174,106 @@ describe('loadEnv: LOG_HASH_KEY', () => {
     }
     expect(message).toContain('LOG_HASH_KEY');
     expect(message).not.toContain(shortSecret);
+  });
+});
+
+describe('loadEnv: correo de verificación (Resend)', () => {
+  const production = {
+    ...base,
+    NODE_ENV: 'production',
+    APP_ORIGIN: 'https://app.example.com',
+    LOG_HASH_KEY: 'k'.repeat(32),
+  };
+
+  it('en desarrollo y pruebas es opcional: sin ninguna variable no hay proveedor', () => {
+    const env = loadEnv({ ...base });
+    expect(env.RESEND_API_KEY).toBeUndefined();
+    expect(env.EMAIL_FROM).toBeUndefined();
+    expect(env.EMAIL_LOGO_URL).toBeUndefined();
+  });
+
+  it('acepta la clave y el remitente juntos, en cualquiera de los dos formatos del remitente', () => {
+    for (const from of ['hola@example.com', 'Evolución Canina <hola@example.com>']) {
+      const env = loadEnv({ ...base, RESEND_API_KEY: 'r'.repeat(24), EMAIL_FROM: from });
+      expect(env.EMAIL_FROM).toBe(from);
+      expect(env.RESEND_API_KEY).toBe('r'.repeat(24));
+    }
+  });
+
+  it('las dos variables van juntas: una sin la otra se rechaza', () => {
+    expect(() => loadEnv({ ...base, RESEND_API_KEY: 'r'.repeat(24) })).toThrow(
+      /EMAIL_FROM: es obligatoria si se define RESEND_API_KEY/,
+    );
+    expect(() => loadEnv({ ...base, EMAIL_FROM: 'hola@example.com' })).toThrow(
+      /RESEND_API_KEY: es obligatoria si se define EMAIL_FROM/,
+    );
+  });
+
+  it('son obligatorias en producción', () => {
+    expect(() => loadEnv(production)).toThrow(/RESEND_API_KEY: es obligatoria en producción/);
+    expect(() => loadEnv(production)).toThrow(/EMAIL_FROM: es obligatoria en producción/);
+    expect(loadEnv({ ...production, ...emailVars }).EMAIL_FROM).toBe(emailVars.EMAIL_FROM);
+  });
+
+  it.each([
+    ['con espacios', 'r'.repeat(10) + ' ' + 'r'.repeat(10)],
+    ['demasiado corta', 'r'.repeat(15)],
+    ['vacía', ''],
+  ])('rechaza una clave %s sin mostrarla', (_name, key) => {
+    let message = '';
+    try {
+      loadEnv({ ...base, RESEND_API_KEY: key, EMAIL_FROM: 'hola@example.com' });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain('RESEND_API_KEY');
+    if (key.trim() !== '') expect(message).not.toContain(key);
+  });
+
+  it.each([
+    'sin-arroba',
+    'Nombre <>',
+    'Nombre <sin-arroba>',
+    'hola@example.com\r\nBcc: otro@example.com',
+    'a@b',
+    '<hola@example.com>',
+    '',
+  ])('rechaza el remitente inválido %j', (from) => {
+    expect(() => loadEnv({ ...base, RESEND_API_KEY: 'r'.repeat(24), EMAIL_FROM: from })).toThrow(
+      /EMAIL_FROM/,
+    );
+  });
+
+  it('el mensaje de error de la clave nunca incluye su valor', () => {
+    const secret = 're_clave_secreta_con_espacios dentro';
+    let message = '';
+    try {
+      loadEnv({ ...base, RESEND_API_KEY: secret, EMAIL_FROM: 'hola@example.com' });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).not.toContain('clave_secreta');
+    expect(message).not.toContain(secret);
+  });
+
+  it('EMAIL_LOGO_URL: solo una URL pública https sin credenciales', () => {
+    expect(
+      loadEnv({ ...base, EMAIL_LOGO_URL: 'https://cdn.example.com/logo.png' }).EMAIL_LOGO_URL,
+    ).toBe('https://cdn.example.com/logo.png');
+    for (const url of [
+      'http://cdn.example.com/logo.png',
+      'https://usuario:clave@cdn.example.com/logo.png',
+      '/ruta/local/logo.png',
+      'C:\\Users\\logo.png',
+      'file:///logo.png',
+      'no es una url',
+      '',
+    ]) {
+      expect(() => loadEnv({ ...base, EMAIL_LOGO_URL: url })).toThrow(/EMAIL_LOGO_URL/);
+    }
+  });
+
+  it('el logotipo es opcional incluso en producción', () => {
+    expect(loadEnv({ ...production, ...emailVars }).EMAIL_LOGO_URL).toBeUndefined();
   });
 });

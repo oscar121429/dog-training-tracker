@@ -26,7 +26,13 @@ export type SecurityEvent =
   | 'rate_limited'
   | 'session_revocation_failed'
   | 'session_purged'
-  | 'session_purge_failed';
+  | 'session_purge_failed'
+  | 'verification_email_sent'
+  | 'verification_email_skipped'
+  | 'verification_email_failed'
+  | 'verification_resend_failed'
+  | 'email_verified'
+  | 'verification_token_rejected';
 
 const WARN_EVENTS: ReadonlySet<SecurityEvent> = new Set([
   'origin_rejected',
@@ -39,6 +45,10 @@ const WARN_EVENTS: ReadonlySet<SecurityEvent> = new Set([
   'rate_limited',
   'session_revocation_failed',
   'session_purge_failed',
+  'verification_email_skipped',
+  'verification_email_failed',
+  'verification_resend_failed',
+  'verification_token_rejected',
 ]);
 
 export interface SecurityLogFields {
@@ -82,6 +92,14 @@ const EVENT_FIELDS: Record<SecurityEvent, readonly FieldName[]> = {
   session_revocation_failed: ['errorCode'],
   session_purged: ['count'],
   session_purge_failed: ['errorCode'],
+  // Verificación de correo. Nunca el correo, el token ni el enlace: solo el usuario interno (UUID) y
+  // el código del error del proveedor.
+  verification_email_sent: ['userId'],
+  verification_email_skipped: ['userId'],
+  verification_email_failed: ['userId', 'errorCode'],
+  verification_resend_failed: ['errorCode'],
+  email_verified: ['userId'],
+  verification_token_rejected: [],
 };
 
 export interface SecurityLogger {

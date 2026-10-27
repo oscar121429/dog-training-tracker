@@ -1,5 +1,6 @@
 import express, { type Express } from 'express';
 import type { AuthService } from './auth/authService.js';
+import type { VerificationService } from './auth/verificationService.js';
 import type { HttpConfig } from './config/http.js';
 import type { EmailLogId } from './logging/emailLogId.js';
 import { createSecurityLogger, type SecurityLogger } from './logging/securityLog.js';
@@ -21,6 +22,7 @@ export interface AppDependencies {
   // obligatorios, para que un servidor mal compuesto no pueda arrancar sin las rutas de autenticación
   // ni sin sus protecciones.
   authService: AuthService;
+  verificationService: VerificationService;
   httpConfig: HttpConfig;
   emailLogId: EmailLogId;
   // Por defecto escribe en la consola (lista blanca de campos; ver logging/securityLog.ts).
@@ -51,6 +53,8 @@ export const createApp = (deps: AppDependencies): Express => {
   // Límites por IP de registro y login, también antes de analizar el cuerpo (no lo necesitan).
   app.post('/api/auth/register', limiters.registerIp);
   app.post('/api/auth/login', limiters.loginIp);
+  app.post('/api/auth/verification/resend', limiters.resendIp);
+  app.post('/api/auth/verify-email', limiters.verifyIp);
   app.use(express.json({ limit: '100kb' }));
 
   app.use('/api/health', createHealthRouter(deps.checkDatabase));
@@ -58,10 +62,12 @@ export const createApp = (deps: AppDependencies): Express => {
     '/api/auth',
     createAuthRouter({
       authService: deps.authService,
+      verificationService: deps.verificationService,
       httpConfig: deps.httpConfig,
       logger,
       emailLogId: deps.emailLogId,
       loginEmailIpLimiter: limiters.loginEmailIp,
+      resendEmailIpLimiter: limiters.resendEmailIp,
     }),
   );
 

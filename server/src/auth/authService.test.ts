@@ -8,6 +8,8 @@ import {
 import type { SessionRecord, SessionRepository } from './sessionRepository.js';
 import { createSessionId, hashSessionId, isValidSessionId } from './sessionTokens.js';
 import type { UserCredentials, UserRepository } from './userRepository.js';
+import type { VerificationTokenRepository } from './verificationTokenRepository.js';
+import { hashVerificationToken, isValidVerificationToken } from './verificationTokens.js';
 
 // ---- Dobles de prueba: sin base de datos, sin Argon2 real ----
 
@@ -25,6 +27,7 @@ interface Harness {
   // Repositorios de la transacción y repositorios "sueltos" (fuera de ella).
   txUsers: Mocked<UserRepository>;
   txSessions: Mocked<SessionRepository>;
+  txTokens: Mocked<VerificationTokenRepository>;
   users: Mocked<UserRepository>;
   sessions: Mocked<SessionRepository>;
   logError: ReturnType<typeof vi.fn>;
@@ -35,7 +38,15 @@ type Mocked<T> = { [K in keyof T]: ReturnType<typeof vi.fn> & T[K] };
 const createUsersMock = (): Mocked<UserRepository> => ({
   create: vi.fn(async ({ email }) => ({ id: 'user-1', email, createdAt: new Date() })),
   findCredentialsByEmail: vi.fn(async () => null),
+  findByEmail: vi.fn(async () => null),
+  markEmailVerified: vi.fn(async () => true),
   updatePasswordHash: vi.fn(async () => true),
+});
+
+const createTokensMock = (): Mocked<VerificationTokenRepository> => ({
+  create: vi.fn(async () => ({ expiresAt: EXPIRES_AT })),
+  replaceUnconsumed: vi.fn(async () => ({ issued: true as const, expiresAt: EXPIRES_AT })),
+  consume: vi.fn(async () => null),
 });
 
 const createSessionsMock = (): Mocked<SessionRepository> => ({
@@ -63,12 +74,17 @@ const createHarness = (overrides: Partial<AuthServiceDeps> = {}): Harness => {
   const sessions = createSessionsMock();
   const txUsers = createUsersMock();
   const txSessions = createSessionsMock();
+  const txTokens = createTokensMock();
   const logError = vi.fn();
 
   const runInTransaction = async <T>(fn: (repositories: AuthRepositories) => Promise<T>) => {
     events.push('tx:begin');
     try {
-      const result = await fn({ users: txUsers, sessions: txSessions });
+      const result = await fn({
+        users: txUsers,
+        sessions: txSessions,
+        verificationTokens: txTokens,
+      });
       events.push('tx:commit');
       return result;
     } catch (error) {
@@ -83,6 +99,7 @@ const createHarness = (overrides: Partial<AuthServiceDeps> = {}): Harness => {
     hasher,
     txUsers,
     txSessions,
+    txTokens,
     users,
     sessions,
     logError,
@@ -96,6 +113,7 @@ const storedUser = (
   id: 'user-1',
   email: 'ana@example.com',
   passwordHash: `hash(${password})`,
+  emailVerified: true,
   ...overrides,
 });
 
@@ -167,8 +185,8 @@ describe('register', () => {
     expect(events).toEqual([]);
   });
 
-  it('crea el usuario y la sesión en la misma transacción y devuelve la sesión emitida', async () => {
-    const { deps, txUsers, txSessions, users, sessions } = createHarness();
+  it('crea el usuario y su token de verificación en la misma transacción y NO crea ninguna sesión', async () => {
+    const { deps, txUsers, txSessions, txTokens, users, sessions } = createHarness();
     const service = await createAuthService(deps);
 
     const result = await service.register(input);
@@ -176,14 +194,15 @@ describe('register', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.user).toEqual({ id: 'user-1', email: 'ana@example.com' });
-    expect(result.session.expiresAt).toBe(EXPIRES_AT);
-    expect(isValidSessionId(result.session.sessionId)).toBe(true);
-    expect(result.session.csrfToken).toMatch(BASE64URL_43);
+    expect(isValidVerificationToken(result.verificationToken)).toBe(true);
+    expect(Object.keys(result).sort()).toEqual(['ok', 'user', 'verificationToken']);
 
     // Todo ocurre en los repositorios de la transacción, no en los sueltos.
     expect(txUsers.create).toHaveBeenCalledTimes(1);
-    expect(txSessions.create).toHaveBeenCalledTimes(1);
+    expect(txTokens.create).toHaveBeenCalledTimes(1);
     expect(users.create).not.toHaveBeenCalled();
+    // Ninguna sesión: la cuenta queda pendiente de verificar el correo.
+    expect(txSessions.create).not.toHaveBeenCalled();
     expect(sessions.create).not.toHaveBeenCalled();
   });
 
@@ -200,26 +219,26 @@ describe('register', () => {
     expect(created?.passwordHash).not.toBe(password);
   });
 
-  it('guarda el hash del identificador, no el identificador, y el mismo token CSRF que devuelve', async () => {
-    const { deps, txSessions } = createHarness();
+  it('guarda el hash del token de verificación, nunca el token en claro', async () => {
+    const { deps, txTokens } = createHarness();
     const service = await createAuthService(deps);
 
     const result = await service.register(input);
     if (!result.ok) throw new Error('el registro debía funcionar');
 
-    const stored = txSessions.create.mock.calls[0]?.[0];
-    expect(stored?.idHash.equals(hashSessionId(result.session.sessionId))).toBe(true);
-    expect(stored?.idHash.toString('base64url')).not.toBe(result.session.sessionId);
-    expect(stored?.csrfToken).toBe(result.session.csrfToken);
+    const stored = txTokens.create.mock.calls[0]?.[0];
+    expect(stored?.tokenHash.equals(hashVerificationToken(result.verificationToken))).toBe(true);
+    expect(stored?.tokenHash.toString('base64url')).not.toBe(result.verificationToken);
     expect(stored?.userId).toBe('user-1');
   });
 
-  it('devuelve EMAIL_TAKEN sin crear sesión si el correo ya existe', async () => {
-    const { deps, txUsers, txSessions } = createHarness();
+  it('devuelve EMAIL_TAKEN sin crear token ni sesión si el correo ya existe', async () => {
+    const { deps, txUsers, txTokens, txSessions } = createHarness();
     txUsers.create.mockResolvedValue(null);
     const service = await createAuthService(deps);
 
     await expect(service.register(input)).resolves.toEqual({ ok: false, error: 'EMAIL_TAKEN' });
+    expect(txTokens.create).not.toHaveBeenCalled();
     expect(txSessions.create).not.toHaveBeenCalled();
   });
 
@@ -235,9 +254,9 @@ describe('register', () => {
     expect(serialized).not.toMatch(/passwordHash|password_hash/);
   });
 
-  it('si falla la creación de la sesión, deshace la transacción y propaga el error', async () => {
-    const { deps, txSessions, events } = createHarness();
-    txSessions.create.mockRejectedValue(new Error('fallo de la base de datos'));
+  it('si falla la creación del token, deshace la transacción (sin usuario huérfano) y propaga el error', async () => {
+    const { deps, txTokens, events } = createHarness();
+    txTokens.create.mockRejectedValue(new Error('fallo de la base de datos'));
     const service = await createAuthService(deps);
     events.length = 0;
 
@@ -255,7 +274,7 @@ describe('register', () => {
     expect(events).toEqual([]);
   });
 
-  it('genera un identificador de sesión distinto en cada registro', async () => {
+  it('genera un token de verificación distinto en cada registro', async () => {
     const { deps } = createHarness();
     const service = await createAuthService(deps);
     const [a, b] = await Promise.all([
@@ -263,7 +282,7 @@ describe('register', () => {
       service.register({ email: 'b@example.com', password }),
     ]);
     if (!a.ok || !b.ok) throw new Error('los registros debían funcionar');
-    expect(a.session.sessionId).not.toBe(b.session.sessionId);
+    expect(a.verificationToken).not.toBe(b.verificationToken);
   });
 });
 
@@ -468,6 +487,80 @@ describe('login', () => {
 
     expect(serialized).not.toContain(password);
     expect(serialized).not.toContain('hash(');
+  });
+});
+
+describe('login: cuenta sin verificar', () => {
+  const input = { email: 'ana@example.com', password };
+  const unverified = () => storedUser(password, { emailVerified: false });
+
+  it('con la contraseña correcta devuelve EMAIL_NOT_VERIFIED y no crea sesión', async () => {
+    const { deps, users, sessions } = createHarness();
+    users.findCredentialsByEmail.mockResolvedValue(unverified());
+    const service = await createAuthService(deps);
+
+    const result = await service.login(input);
+
+    expect(result).toEqual({ ok: false, error: 'EMAIL_NOT_VERIFIED' });
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('no actualiza el hash (rehash) de una cuenta sin verificar', async () => {
+    const { deps, users, hasher } = createHarness();
+    users.findCredentialsByEmail.mockResolvedValue(unverified());
+    hasher.needsRehash.mockReturnValue(true);
+    const service = await createAuthService(deps);
+
+    await service.login(input);
+
+    expect(users.updatePasswordHash).not.toHaveBeenCalled();
+  });
+
+  it('con la contraseña INCORRECTA sigue siendo INVALID_CREDENTIALS: no revela que la cuenta existe ni que está sin verificar', async () => {
+    const { deps, users } = createHarness();
+    users.findCredentialsByEmail.mockResolvedValue(
+      storedUser('otra-clave', { emailVerified: false }),
+    );
+    const service = await createAuthService(deps);
+
+    await expect(service.login(input)).resolves.toEqual({
+      ok: false,
+      error: 'INVALID_CREDENTIALS',
+    });
+  });
+
+  it('una cuenta inexistente sigue siendo INVALID_CREDENTIALS y verifica contra el señuelo', async () => {
+    const { deps, users, hasher } = createHarness();
+    const service = await createAuthService(deps);
+    const decoy = await hasher.hash.mock.results[0]?.value;
+    users.findCredentialsByEmail.mockResolvedValue(null);
+
+    await expect(service.login(input)).resolves.toEqual({
+      ok: false,
+      error: 'INVALID_CREDENTIALS',
+    });
+    expect(hasher.verify).toHaveBeenCalledWith(decoy, password);
+  });
+
+  it('verifica la contraseña (mismo coste) antes de comprobar el estado de verificación', async () => {
+    const { deps, users, hasher } = createHarness();
+    users.findCredentialsByEmail.mockResolvedValue(unverified());
+    const service = await createAuthService(deps);
+
+    await service.login(input);
+
+    expect(hasher.verify).toHaveBeenCalledWith(`hash(${password})`, password);
+  });
+
+  it('una cuenta verificada con la contraseña correcta sí obtiene sesión', async () => {
+    const { deps, users, sessions } = createHarness();
+    users.findCredentialsByEmail.mockResolvedValue(storedUser(password, { emailVerified: true }));
+    const service = await createAuthService(deps);
+
+    const result = await service.login(input);
+
+    expect(result.ok).toBe(true);
+    expect(sessions.create).toHaveBeenCalledTimes(1);
   });
 });
 

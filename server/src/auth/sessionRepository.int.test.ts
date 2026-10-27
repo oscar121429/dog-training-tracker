@@ -20,9 +20,12 @@ describe('sessionRepository (PostgreSQL de pruebas)', () => {
 
   const newHash = (): Buffer => Buffer.alloc(32, nextHash++);
 
-  const createUser = async (email = 'ana@example.com'): Promise<string> => {
+  // Las sesiones solo se resuelven para cuentas con el correo verificado: los usuarios de estas
+  // pruebas se verifican salvo que se pida lo contrario.
+  const createUser = async (email = 'ana@example.com', verified = true): Promise<string> => {
     const user = await users.create({ email, passwordHash: 'hash' });
     if (!user) throw new Error('no se pudo crear el usuario de prueba');
+    if (verified) await users.markEmailVerified(user.id);
     return user.id;
   };
 
@@ -150,6 +153,16 @@ describe('sessionRepository (PostgreSQL de pruebas)', () => {
       });
       expect(found?.expiresAt).toBeInstanceOf(Date);
       expect(JSON.stringify(found)).not.toMatch(/hash/i);
+    });
+
+    it('NO resuelve la sesión de una cuenta con el correo sin verificar, y sí en cuanto se verifica', async () => {
+      const userId = await createUser('pendiente@example.com', false);
+      const idHash = await createSession(userId);
+
+      await expect(sessions.findValidByHash(idHash)).resolves.toBeNull();
+
+      await users.markEmailVerified(userId);
+      await expect(sessions.findValidByHash(idHash)).resolves.not.toBeNull();
     });
 
     it('devuelve null para un hash desconocido', async () => {

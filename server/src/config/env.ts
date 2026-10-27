@@ -23,6 +23,31 @@ export const LOG_HASH_KEY_MIN_LENGTH = 32;
 // confiar en cualquier cabecera X-Forwarded-For y permitiría falsificar la IP para eludir los límites.
 const TRUST_PROXY_HOPS = /^([1-9]|10)$/;
 
+// Correo de verificación (Resend). RESEND_API_KEY y EMAIL_FROM van juntos y son obligatorios en
+// producción; sin ellos no se envía ningún correo (ver email/mailer.ts).
+export const RESEND_API_KEY_MIN_LENGTH = 16;
+
+// EMAIL_FROM: "correo@dominio" o "Nombre <correo@dominio>". Sin saltos de línea (inyección de
+// cabeceras) ni caracteres de control.
+const isValidEmailFrom = (value: string): boolean => {
+  if (Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
+    return false;
+  }
+  const named = /^[^<>"]{1,100}<([^<>\s]+)>$/.exec(value.trim());
+  const address = named?.[1] ?? value.trim();
+  return z.email().safeParse(address).success;
+};
+
+// EMAIL_LOGO_URL: URL pública https (sin credenciales) de la imagen del logotipo para el correo.
+const isHttpsPublicUrl = (value: string): boolean => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.username === '' && url.password === '';
+  } catch {
+    return false;
+  }
+};
+
 // Un origen "exacto": esquema + host (+ puerto), sin ruta, barra final, credenciales ni consulta, y
 // escrito tal como lo envía el navegador en la cabecera Origin (esquema y host en minúsculas).
 const isExactOrigin = (value: string): boolean => {
@@ -47,6 +72,9 @@ const envSchema = z
     APP_ORIGIN: z.string().min(1).optional(),
     TRUST_PROXY: z.string().optional(),
     LOG_HASH_KEY: z.string().optional(),
+    RESEND_API_KEY: z.string().optional(),
+    EMAIL_FROM: z.string().optional(),
+    EMAIL_LOGO_URL: z.string().optional(),
   })
   .superRefine((env, context) => {
     // Los mensajes nunca incluyen el valor de la variable.
@@ -60,6 +88,56 @@ const envSchema = z
         path: ['TRUST_PROXY'],
         message:
           'debe ser "false" o el número de saltos de proxy de confianza (1 a 10); no se admite "true"',
+      });
+    }
+    // Correo (Resend): ambas variables juntas; obligatorias en producción. Los mensajes nunca
+    // incluyen el valor (la clave es un secreto).
+    if (env.RESEND_API_KEY !== undefined) {
+      if (/\s/.test(env.RESEND_API_KEY) || env.RESEND_API_KEY.length < RESEND_API_KEY_MIN_LENGTH) {
+        context.addIssue({
+          code: 'custom',
+          path: ['RESEND_API_KEY'],
+          message: `no es una clave válida (sin espacios y de al menos ${RESEND_API_KEY_MIN_LENGTH} caracteres)`,
+        });
+      }
+    }
+    if (env.EMAIL_FROM !== undefined && !isValidEmailFrom(env.EMAIL_FROM)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['EMAIL_FROM'],
+        message: 'debe ser una dirección de correo o "Nombre <correo@dominio>"',
+      });
+    }
+    if (env.RESEND_API_KEY !== undefined && env.EMAIL_FROM === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['EMAIL_FROM'],
+        message: 'es obligatoria si se define RESEND_API_KEY',
+      });
+    }
+    if (env.EMAIL_FROM !== undefined && env.RESEND_API_KEY === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['RESEND_API_KEY'],
+        message: 'es obligatoria si se define EMAIL_FROM',
+      });
+    }
+    if (env.NODE_ENV === 'production') {
+      for (const name of ['RESEND_API_KEY', 'EMAIL_FROM'] as const) {
+        if (env[name] === undefined) {
+          context.addIssue({
+            code: 'custom',
+            path: [name],
+            message: 'es obligatoria en producción',
+          });
+        }
+      }
+    }
+    if (env.EMAIL_LOGO_URL !== undefined && !isHttpsPublicUrl(env.EMAIL_LOGO_URL)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['EMAIL_LOGO_URL'],
+        message: 'debe ser una URL pública https, sin credenciales',
       });
     }
     if (env.LOG_HASH_KEY === undefined) {

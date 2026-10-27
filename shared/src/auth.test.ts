@@ -7,7 +7,13 @@ import {
   loginRequestSchema,
   newPasswordSchema,
   registerRequestSchema,
+  authSessionResponseSchema,
+  loginResponseSchema,
   registerResponseSchema,
+  resendVerificationRequestSchema,
+  resendVerificationResponseSchema,
+  verifyEmailRequestSchema,
+  verifyEmailResponseSchema,
 } from './auth.js';
 
 const validPassword = 'una-clave-larga-123';
@@ -177,14 +183,13 @@ describe('loginRequestSchema', () => {
   });
 });
 
-describe('registerResponseSchema', () => {
-  const user = { id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', email: 'ana@example.com' };
+const publicUser = { id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', email: 'ana@example.com' };
 
-  it('acepta usuario y token CSRF', () => {
-    expect(registerResponseSchema.parse({ user, csrfToken: 'token' })).toEqual({
-      user,
-      csrfToken: 'token',
-    });
+describe('authSessionResponseSchema (login y sesión actual)', () => {
+  it('acepta usuario y token CSRF; loginResponseSchema es el mismo esquema', () => {
+    const body = { user: publicUser, csrfToken: 'token' };
+    expect(authSessionResponseSchema.parse(body)).toEqual(body);
+    expect(loginResponseSchema.parse(body)).toEqual(body);
   });
 
   it('rechaza campos que no deben salir de la API (identificador de sesión, hashes)', () => {
@@ -194,22 +199,125 @@ describe('registerResponseSchema', () => {
       { password_hash: 'x' },
       { idHash: 'x' },
     ]) {
-      expect(registerResponseSchema.safeParse({ user, csrfToken: 'token', ...extra }).success).toBe(
-        false,
-      );
       expect(
-        registerResponseSchema.safeParse({ user: { ...user, ...extra }, csrfToken: 'token' })
+        authSessionResponseSchema.safeParse({ user: publicUser, csrfToken: 'token', ...extra })
           .success,
+      ).toBe(false);
+      expect(
+        authSessionResponseSchema.safeParse({
+          user: { ...publicUser, ...extra },
+          csrfToken: 'token',
+        }).success,
       ).toBe(false);
     }
   });
 
   it('rechaza un id que no es UUID y un token vacío o ausente', () => {
     expect(
-      registerResponseSchema.safeParse({ user: { ...user, id: 'user-1' }, csrfToken: 'token' })
-        .success,
+      authSessionResponseSchema.safeParse({
+        user: { ...publicUser, id: 'user-1' },
+        csrfToken: 'token',
+      }).success,
     ).toBe(false);
-    expect(registerResponseSchema.safeParse({ user, csrfToken: '' }).success).toBe(false);
-    expect(registerResponseSchema.safeParse({ user }).success).toBe(false);
+    expect(authSessionResponseSchema.safeParse({ user: publicUser, csrfToken: '' }).success).toBe(
+      false,
+    );
+    expect(authSessionResponseSchema.safeParse({ user: publicUser }).success).toBe(false);
+  });
+});
+
+describe('registerResponseSchema (el registro no crea sesión)', () => {
+  it('acepta usuario y emailSent', () => {
+    for (const emailSent of [true, false]) {
+      expect(registerResponseSchema.parse({ user: publicUser, emailSent })).toEqual({
+        user: publicUser,
+        emailSent,
+      });
+    }
+  });
+
+  it('no admite token CSRF, identificadores de sesión, tokens de verificación ni hashes', () => {
+    for (const extra of [
+      { csrfToken: 'x' },
+      { sessionId: 'x' },
+      { verificationToken: 'x' },
+      { token: 'x' },
+      { passwordHash: 'x' },
+    ]) {
+      expect(
+        registerResponseSchema.safeParse({ user: publicUser, emailSent: true, ...extra }).success,
+      ).toBe(false);
+    }
+  });
+
+  it('exige emailSent booleano', () => {
+    expect(registerResponseSchema.safeParse({ user: publicUser }).success).toBe(false);
+    expect(registerResponseSchema.safeParse({ user: publicUser, emailSent: 'si' }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe('verifyEmailRequestSchema', () => {
+  it('acepta un token de texto', () => {
+    expect(verifyEmailRequestSchema.parse({ token: 'A'.repeat(43) })).toEqual({
+      token: 'A'.repeat(43),
+    });
+  });
+
+  it('no recorta ni transforma el token', () => {
+    expect(verifyEmailRequestSchema.parse({ token: ' abc ' }).token).toBe(' abc ');
+  });
+
+  it('rechaza token ausente, vacío, que no es texto, enorme o campos desconocidos', () => {
+    for (const body of [
+      {},
+      { token: '' },
+      { token: 123 },
+      { token: null },
+      { token: 'a'.repeat(201) },
+      { token: 'abc', userId: 'x' },
+    ]) {
+      expect(verifyEmailRequestSchema.safeParse(body).success).toBe(false);
+    }
+  });
+
+  it('el mensaje de error no incluye el valor enviado', () => {
+    const result = verifyEmailRequestSchema.safeParse({ token: 'a'.repeat(300) });
+    expect(JSON.stringify(result.error?.issues)).not.toContain('a'.repeat(50));
+  });
+});
+
+describe('resendVerificationRequestSchema', () => {
+  it('normaliza el correo como el registro y el login', () => {
+    expect(resendVerificationRequestSchema.parse({ email: '  ANA@Example.COM ' })).toEqual({
+      email: 'ana@example.com',
+    });
+  });
+
+  it('rechaza correo inválido, ausente o campos desconocidos', () => {
+    for (const body of [{}, { email: 'mal' }, { email: '' }, { email: 'a@example.com', x: 1 }]) {
+      expect(resendVerificationRequestSchema.safeParse(body).success).toBe(false);
+    }
+  });
+});
+
+describe('respuestas de la verificación', () => {
+  it('verifyEmailResponseSchema solo admite { verified: true }', () => {
+    expect(verifyEmailResponseSchema.parse({ verified: true })).toEqual({ verified: true });
+    expect(verifyEmailResponseSchema.safeParse({ verified: false }).success).toBe(false);
+    expect(verifyEmailResponseSchema.safeParse({ verified: true, userId: 'x' }).success).toBe(
+      false,
+    );
+  });
+
+  it('resendVerificationResponseSchema solo admite { status: "accepted" } (igual exista o no la cuenta)', () => {
+    expect(resendVerificationResponseSchema.parse({ status: 'accepted' })).toEqual({
+      status: 'accepted',
+    });
+    expect(resendVerificationResponseSchema.safeParse({ status: 'sent' }).success).toBe(false);
+    expect(
+      resendVerificationResponseSchema.safeParse({ status: 'accepted', exists: true }).success,
+    ).toBe(false);
   });
 });

@@ -7,7 +7,8 @@ import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import type { AuthService, RegisterResult } from '../auth/authService.js';
-import { generateCsrfToken, generateSessionId } from '../auth/sessionTokens.js';
+import type { VerificationService } from '../auth/verificationService.js';
+import { generateVerificationToken } from '../auth/verificationTokens.js';
 import { buildHttpConfig } from '../config/http.js';
 import { createSecurityLogger } from '../logging/securityLog.js';
 import { getSetCookies } from '../testing/setCookie.js';
@@ -16,20 +17,17 @@ import { TEST_APP_ORIGIN, testAppDeps } from '../testing/testApp.js';
 const USER_ID = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
 const PASSWORD = 'una-clave-larga-123';
 const REGISTER = '/api/auth/register';
-const DAY_MS = 24 * 3600 * 1000;
 
-const successResult = (overrides: { expiresAt?: Date; sessionId?: string } = {}) => {
-  const session = {
-    sessionId: overrides.sessionId ?? generateSessionId(),
-    csrfToken: generateCsrfToken(),
-    expiresAt: overrides.expiresAt ?? new Date(Date.now() + 30 * DAY_MS),
+const okResult = (): { result: RegisterResult; token: string } => {
+  const token = generateVerificationToken();
+  return {
+    result: {
+      ok: true,
+      user: { id: USER_ID, email: 'ana@example.com' },
+      verificationToken: token,
+    },
+    token,
   };
-  const result: RegisterResult = {
-    ok: true,
-    user: { id: USER_ID, email: 'ana@example.com' },
-    session,
-  };
-  return { result, session };
 };
 
 const setup = (options: { appOrigin?: string } = {}) => {
@@ -41,19 +39,26 @@ const setup = (options: { appOrigin?: string } = {}) => {
   const authService = {
     register: vi.fn<AuthService['register']>(),
     login: vi.fn<AuthService['login']>(),
-    logout: vi.fn<AuthService['logout']>(),
+    logout: vi.fn<AuthService['logout']>().mockResolvedValue(undefined),
     resolveSession: vi.fn<AuthService['resolveSession']>(),
+  };
+  const verificationService = {
+    deliver: vi.fn<VerificationService['deliver']>().mockResolvedValue({ delivered: true }),
+    requestResend: vi.fn<VerificationService['requestResend']>(),
+    verify: vi.fn<VerificationService['verify']>(),
+    drain: vi.fn<VerificationService['drain']>().mockResolvedValue(undefined),
   };
   const httpConfig = buildHttpConfig({ APP_ORIGIN: options.appOrigin ?? TEST_APP_ORIGIN });
   const app = createApp(
     testAppDeps({
       checkDatabase: async () => true,
       authService,
+      verificationService,
       httpConfig,
       securityLogger,
     }),
   );
-  return { app, authService, lines, origin: httpConfig.appOrigin };
+  return { app, authService, verificationService, lines, origin: httpConfig.appOrigin };
 };
 
 type App = ReturnType<typeof setup>['app'];
@@ -72,10 +77,9 @@ afterEach(() => {
 });
 
 describe('POST /api/auth/register: éxito', () => {
-  it('responde 201 con el usuario público y el token CSRF, validados con el esquema compartido', async () => {
+  it('responde 201 con el usuario y emailSent, validado con el esquema compartido', async () => {
     const { app, authService } = setup();
-    const { result, session } = successResult();
-    authService.register.mockResolvedValue(result);
+    authService.register.mockResolvedValue(okResult().result);
 
     const response = await register(app, validBody);
 
@@ -83,84 +87,90 @@ describe('POST /api/auth/register: éxito', () => {
     expect(response.headers['content-type']).toMatch(/application\/json/);
     expect(registerResponseSchema.parse(response.body)).toEqual({
       user: { id: USER_ID, email: 'ana@example.com' },
-      csrfToken: session.csrfToken,
+      emailSent: true,
     });
   });
 
-  it('llama al servicio una sola vez con los datos validados y normalizados', async () => {
+  it('NO crea sesión: ninguna cookie y ningún token CSRF', async () => {
     const { app, authService } = setup();
-    authService.register.mockResolvedValue(successResult().result);
+    authService.register.mockResolvedValue(okResult().result);
+
+    const response = await register(app, validBody);
+
+    expect(getSetCookies(response.headers)).toEqual([]);
+    expect(response.headers['set-cookie']).toBeUndefined();
+    expect(response.body).not.toHaveProperty('csrfToken');
+    expect(authService.login).not.toHaveBeenCalled();
+    expect(authService.resolveSession).not.toHaveBeenCalled();
+  });
+
+  it('llama al servicio una vez con los datos validados y normalizados', async () => {
+    const { app, authService } = setup();
+    authService.register.mockResolvedValue(okResult().result);
 
     await register(app, { email: '  ANA@Example.COM ', password: PASSWORD });
 
     expect(authService.register).toHaveBeenCalledTimes(1);
     const input: RegisterRequest | undefined = authService.register.mock.calls[0]?.[0];
     expect(input).toEqual({ email: 'ana@example.com', password: PASSWORD });
-    expect(authService.login).not.toHaveBeenCalled();
-    expect(authService.resolveSession).not.toHaveBeenCalled();
   });
 
-  it('emite una única cookie de sesión (desarrollo) con los atributos acordados', async () => {
-    const { app, authService } = setup();
-    const { result, session } = successResult();
+  it('envía el correo de verificación con el token creado por el servicio, y solo después del registro', async () => {
+    const { app, authService, verificationService } = setup();
+    const { result, token } = okResult();
+    authService.register.mockResolvedValue(result);
+
+    await register(app, validBody);
+
+    expect(verificationService.deliver).toHaveBeenCalledExactlyOnceWith({
+      userId: USER_ID,
+      email: 'ana@example.com',
+      token,
+    });
+  });
+
+  it('el token de verificación NO aparece en el cuerpo, en las cabeceras ni en los registros', async () => {
+    const { app, authService, lines } = setup();
+    const { result, token } = okResult();
     authService.register.mockResolvedValue(result);
 
     const response = await register(app, validBody);
 
-    const cookies = getSetCookies(response.headers);
-    expect(cookies).toHaveLength(1);
-    const cookie = cookies[0];
-    expect(cookie?.name).toBe('dogapp_sid');
-    expect(cookie?.value).toBe(session.sessionId);
-    expect(cookie?.attributes).toMatchObject({ httponly: true, samesite: 'Lax', path: '/' });
-    expect(cookie?.attributes).not.toHaveProperty('secure');
-    expect(cookie?.attributes).not.toHaveProperty('domain');
-    const maxAge = Number(cookie?.attributes['max-age']);
-    expect(maxAge).toBeLessThanOrEqual(30 * 24 * 3600);
-    expect(maxAge).toBeGreaterThan(30 * 24 * 3600 - 60);
+    const everything = JSON.stringify({ body: response.body, headers: response.headers, lines });
+    expect(everything).not.toContain(token);
+    expect(everything).not.toMatch(/verificationToken|verify-email/i);
+    expect(Object.keys(response.body).sort()).toEqual(['emailSent', 'user']);
   });
 
-  it('con la web en https emite __Host-dogapp_sid con Secure y HSTS', async () => {
-    const origin = 'https://app.example.com';
-    const { app, authService } = setup({ appOrigin: origin });
-    authService.register.mockResolvedValue(successResult().result);
+  it('si el correo no se pudo enviar, la cuenta sigue creada: 201 con emailSent=false', async () => {
+    const { app, authService, verificationService } = setup();
+    authService.register.mockResolvedValue(okResult().result);
+    verificationService.deliver.mockResolvedValue({ delivered: false });
 
-    const response = await register(app, validBody, origin);
+    const response = await register(app, validBody);
 
     expect(response.status).toBe(201);
-    const cookie = getSetCookies(response.headers)[0];
-    expect(cookie?.name).toBe('__Host-dogapp_sid');
-    expect(cookie?.attributes).toMatchObject({
-      httponly: true,
-      secure: true,
-      samesite: 'Lax',
-      path: '/',
+    expect(response.body).toEqual({
+      user: { id: USER_ID, email: 'ana@example.com' },
+      emailSent: false,
     });
-    expect(cookie?.attributes).not.toHaveProperty('domain');
-    expect(response.headers['strict-transport-security']).toBe('max-age=15552000');
+    expect(getSetCookies(response.headers)).toEqual([]);
   });
 
-  it('el identificador de sesión viaja solo en la cookie: el cuerpo no lo contiene ni hay hashes', async () => {
-    const { app, authService } = setup();
-    const { result, session } = successResult();
-    authService.register.mockResolvedValue(result);
+  it('aunque el envío lanzara una excepción (no debería), el registro ya hecho no se pierde: 201 con emailSent=false', async () => {
+    const { app, authService, verificationService } = setup();
+    authService.register.mockResolvedValue(okResult().result);
+    verificationService.deliver.mockRejectedValue(new Error('fallo inesperado'));
 
     const response = await register(app, validBody);
 
-    const bodyText = JSON.stringify(response.body);
-    expect(bodyText).not.toContain(session.sessionId);
-    expect(bodyText).not.toContain(PASSWORD);
-    expect(bodyText).not.toMatch(/hash|sessionId|expiresAt/i);
-    expect(Object.keys(response.body).sort()).toEqual(['csrfToken', 'user']);
-    expect(Object.keys(response.body.user).sort()).toEqual(['email', 'id']);
-    // Ninguna otra cabecera lo repite.
-    const headersExceptCookie = JSON.stringify({ ...response.headers, 'set-cookie': undefined });
-    expect(headersExceptCookie).not.toContain(session.sessionId);
+    expect(response.status).toBe(201);
+    expect(response.body.emailSent).toBe(false);
   });
 
   it('las respuestas llevan Cache-Control: no-store y las cabeceras de seguridad de la API', async () => {
     const { app, authService } = setup();
-    authService.register.mockResolvedValue(successResult().result);
+    authService.register.mockResolvedValue(okResult().result);
 
     const { headers } = await register(app, validBody);
 
@@ -170,25 +180,34 @@ describe('POST /api/auth/register: éxito', () => {
     expect(headers['x-powered-by']).toBeUndefined();
   });
 
-  it('una cookie de sesión previa del cliente se ignora: se emite un identificador nuevo', async () => {
+  it('una cookie de sesión previa del cliente se ignora: no se toca la sesión ni se emite cookie', async () => {
     const { app, authService } = setup();
-    const { result, session } = successResult();
-    authService.register.mockResolvedValue(result);
-    const oldSessionId = generateSessionId();
+    authService.register.mockResolvedValue(okResult().result);
 
-    const response = await register(app, validBody).set('Cookie', `dogapp_sid=${oldSessionId}`);
+    const response = await register(app, validBody).set('Cookie', `dogapp_sid=${'A'.repeat(43)}`);
 
-    expect(authService.register).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(201);
     expect(authService.register.mock.calls[0]).toHaveLength(1);
-    const cookie = getSetCookies(response.headers)[0];
-    expect(cookie?.value).toBe(session.sessionId);
-    expect(cookie?.value).not.toBe(oldSessionId);
+    expect(authService.logout).not.toHaveBeenCalled();
+    expect(getSetCookies(response.headers)).toEqual([]);
+  });
+
+  it('con la web en https no cambia nada: tampoco hay cookie', async () => {
+    const origin = 'https://app.example.com';
+    const { app, authService } = setup({ appOrigin: origin });
+    authService.register.mockResolvedValue(okResult().result);
+
+    const response = await register(app, validBody, origin);
+
+    expect(response.status).toBe(201);
+    expect(getSetCookies(response.headers)).toEqual([]);
+    expect(response.headers['strict-transport-security']).toBe('max-age=15552000');
   });
 });
 
 describe('POST /api/auth/register: resultados de negocio', () => {
-  it('correo duplicado: 409 EMAIL_TAKEN, sin cookie', async () => {
-    const { app, authService } = setup();
+  it('correo duplicado: 409 EMAIL_TAKEN, sin correo de verificación ni cookie', async () => {
+    const { app, authService, verificationService } = setup();
     authService.register.mockResolvedValue({ ok: false, error: 'EMAIL_TAKEN' });
 
     const response = await register(app, validBody);
@@ -199,11 +218,12 @@ describe('POST /api/auth/register: resultados de negocio', () => {
     });
     expect(apiErrorResponseSchema.safeParse(response.body).success).toBe(true);
     expect(getSetCookies(response.headers)).toEqual([]);
+    expect(verificationService.deliver).not.toHaveBeenCalled();
     expect(response.headers['cache-control']).toBe('no-store');
   });
 
-  it('contraseña común: 400 PASSWORD_TOO_COMMON, sin cookie', async () => {
-    const { app, authService } = setup();
+  it('contraseña común: 400 PASSWORD_TOO_COMMON, sin correo de verificación ni cookie', async () => {
+    const { app, authService, verificationService } = setup();
     authService.register.mockResolvedValue({ ok: false, error: 'PASSWORD_TOO_COMMON' });
 
     const response = await register(app, validBody);
@@ -216,12 +236,13 @@ describe('POST /api/auth/register: resultados de negocio', () => {
       },
     });
     expect(getSetCookies(response.headers)).toEqual([]);
+    expect(verificationService.deliver).not.toHaveBeenCalled();
     expect(JSON.stringify(response.body)).not.toContain(PASSWORD);
   });
 
-  it('fallo interno del servicio: 500 genérico, sin cookie y sin detalles', async () => {
+  it('fallo interno del servicio: 500 genérico, sin correo, sin cookie y sin detalles', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { app, authService } = setup();
+    const { app, authService, verificationService } = setup();
     authService.register.mockRejectedValue(
       new Error('connection refused postgresql://usuario:clave-secreta@db.interno/base'),
     );
@@ -233,23 +254,10 @@ describe('POST /api/auth/register: resultados de negocio', () => {
       error: { code: 'INTERNAL_ERROR', message: 'Error interno del servidor' },
     });
     expect(getSetCookies(response.headers)).toEqual([]);
+    expect(verificationService.deliver).not.toHaveBeenCalled();
     expect(JSON.stringify(response.body)).not.toMatch(/clave-secreta|db\.interno|postgresql/);
     expect(response.headers['cache-control']).toBe('no-store');
     expect(consoleError).toHaveBeenCalled();
-  });
-
-  it('si el servicio devuelve una sesión ya caducada, no se emite cookie y la respuesta es 500', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { app, authService } = setup();
-    authService.register.mockResolvedValue(
-      successResult({ expiresAt: new Date(Date.now() - DAY_MS) }).result,
-    );
-
-    const response = await register(app, validBody);
-
-    expect(response.status).toBe(500);
-    expect(getSetCookies(response.headers)).toEqual([]);
-    expect(response.body.error.code).toBe('INTERNAL_ERROR');
   });
 });
 
@@ -260,24 +268,21 @@ describe('POST /api/auth/register: protecciones previas al servicio', () => {
     ['otro origen', 'https://evil.example'],
     ['otro puerto', 'http://localhost:5174'],
     ['con barra final', 'http://localhost:5173/'],
-  ])(
-    '%s: 403 ORIGIN_NOT_ALLOWED, el servicio no se invoca y no hay cookie',
-    async (_name, origin) => {
-      const { app, authService } = setup();
-      const req = request(app)
-        .post(REGISTER)
-        .set('Content-Type', 'application/json')
-        .send(JSON.stringify(validBody));
+  ])('%s: 403 ORIGIN_NOT_ALLOWED y el servicio no se invoca', async (_name, origin) => {
+    const { app, authService, verificationService } = setup();
+    const req = request(app)
+      .post(REGISTER)
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify(validBody));
 
-      const response = await (origin === undefined ? req : req.set('Origin', origin));
+    const response = await (origin === undefined ? req : req.set('Origin', origin));
 
-      expect(response.status).toBe(403);
-      expect(response.body.error.code).toBe('ORIGIN_NOT_ALLOWED');
-      expect(authService.register).not.toHaveBeenCalled();
-      expect(getSetCookies(response.headers)).toEqual([]);
-      expect(response.headers['cache-control']).toBe('no-store');
-    },
-  );
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe('ORIGIN_NOT_ALLOWED');
+    expect(authService.register).not.toHaveBeenCalled();
+    expect(verificationService.deliver).not.toHaveBeenCalled();
+    expect(response.headers['cache-control']).toBe('no-store');
+  });
 
   it.each([
     ['sin Content-Type', undefined, ''],
@@ -302,13 +307,12 @@ describe('POST /api/auth/register: protecciones previas al servicio', () => {
       expect(response.status).toBe(415);
       expect(response.body.error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
       expect(authService.register).not.toHaveBeenCalled();
-      expect(getSetCookies(response.headers)).toEqual([]);
     },
   );
 
   it('acepta application/json con charset', async () => {
     const { app, authService } = setup();
-    authService.register.mockResolvedValue(successResult().result);
+    authService.register.mockResolvedValue(okResult().result);
     const response = await request(app)
       .post(REGISTER)
       .set('Origin', TEST_APP_ORIGIN)
@@ -328,6 +332,7 @@ describe('POST /api/auth/register: protecciones previas al servicio', () => {
     ['tipos erróneos', { email: 1, password: ['x'] }],
     ['campo userId', { ...validBody, userId: USER_ID }],
     ['campo isAdmin', { ...validBody, isAdmin: true }],
+    ['campo emailVerified', { ...validBody, emailVerified: true }],
     ['un array', [validBody]],
   ])('%s: 400 VALIDATION_ERROR y el servicio no se invoca', async (_name, body) => {
     const { app, authService } = setup();
@@ -339,7 +344,6 @@ describe('POST /api/auth/register: protecciones previas al servicio', () => {
     expect(parsed.error.code).toBe('VALIDATION_ERROR');
     expect(parsed.error.details?.length).toBeGreaterThan(0);
     expect(authService.register).not.toHaveBeenCalled();
-    expect(getSetCookies(response.headers)).toEqual([]);
   });
 
   it('los errores de validación nunca reflejan los valores enviados', async () => {
@@ -404,14 +408,8 @@ describe('POST /api/auth/register: protecciones previas al servicio', () => {
       .set('Content-Type', 'application/json')
       .send('{}');
     const unknownGet = await request(app).get('/api/auth/no-existe');
-    // Rutas de la Etapa 5 (verificación por correo): todavía no existen.
-    const verify = await request(app)
-      .post('/api/auth/verify-email')
-      .set('Origin', TEST_APP_ORIGIN)
-      .set('Content-Type', 'application/json')
-      .send('{}');
 
-    for (const response of [getRegister, unknownPost, unknownGet, verify]) {
+    for (const response of [getRegister, unknownPost, unknownGet]) {
       expect(response.status).toBe(404);
       expect(response.body.error.code).toBe('NOT_FOUND');
     }
@@ -419,12 +417,12 @@ describe('POST /api/auth/register: protecciones previas al servicio', () => {
 });
 
 describe('POST /api/auth/register: registro de seguridad', () => {
-  it('registra eventos con lista blanca y nunca contraseñas, cookies, tokens ni el correo', async () => {
+  it('registra eventos con lista blanca y nunca contraseñas, tokens, enlaces ni el correo', async () => {
     const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
     const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { app, authService, lines } = setup();
-    const { result, session } = successResult();
+    const { result, token } = okResult();
 
     authService.register.mockResolvedValueOnce(result);
     await register(app, validBody).set('Cookie', 'dogapp_sid=cookie-secreta-previa');
@@ -460,11 +458,11 @@ describe('POST /api/auth/register: registro de seguridad', () => {
     for (const secret of [
       PASSWORD,
       'corta-secreta',
-      session.sessionId,
-      session.csrfToken,
+      token,
       'cookie-secreta-previa',
       'dogapp_sid',
       'ana@example.com',
+      'verify-email',
       'argon2',
     ]) {
       expect(everything).not.toContain(secret);
