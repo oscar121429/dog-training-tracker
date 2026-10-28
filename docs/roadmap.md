@@ -11,15 +11,15 @@ canino (mascotas, ejercicios y registros diarios de progreso).
 
 ## Resumen
 
-| Fase | Nombre                            | Estado                                           |
-| ---- | --------------------------------- | ------------------------------------------------ |
-| 0    | Cimientos                         | Completada y validada (falta prueba de BD caída) |
-| 1    | Autenticación y base multiusuario | En curso (esquemas Zod y migración de tablas)    |
-| 2    | Perfil y gestión de mascotas      | No iniciada                                      |
-| 3    | Catálogo de ejercicios            | No iniciada; hay decisiones pendientes           |
-| 4    | Registros de entrenamiento        | No iniciada; hay decisiones pendientes           |
-| 5    | Panel de progreso                 | No iniciada; hay decisiones pendientes           |
-| 6    | Preparación para producción       | No iniciada                                      |
+| Fase | Nombre                            | Estado                                            |
+| ---- | --------------------------------- | ------------------------------------------------- |
+| 0    | Cimientos                         | Completada y validada (falta prueba de BD caída)  |
+| 1    | Autenticación y base multiusuario | En curso (esquemas Zod y migración de tablas)     |
+| 2    | Perfil y gestión de mascotas      | En curso (CRUD implementado; migración pendiente) |
+| 3    | Catálogo de ejercicios            | No iniciada; hay decisiones pendientes            |
+| 4    | Registros de entrenamiento        | No iniciada; hay decisiones pendientes            |
+| 5    | Panel de progreso                 | No iniciada; hay decisiones pendientes            |
+| 6    | Preparación para producción       | No iniciada                                       |
 
 ---
 
@@ -186,21 +186,41 @@ administrativos y bloqueo de cuenta.
 
 - CRUD de mascotas del usuario autenticado.
 - Nombre, fecha de nacimiento y datos básicos.
-- Archivar mascotas (no borrado físico); los registros históricos se conservan.
 - Edad calculada a partir de la fecha de nacimiento (no se almacena).
 
-**Decisiones pendientes [PENDIENTE]**
+**Decisiones [DECIDIDO] (acordadas el 2026-10-28)**
 
-- Qué "datos básicos" exactos se guardan (raza, sexo, peso, foto, notas...).
-- ¿Se puede restaurar una mascota archivada? ¿Se permite el borrado definitivo?
-- Formato de la edad (años y meses, semanas para cachorros...).
-- Fecha de nacimiento desconocida o aproximada.
+1. **Datos de la mascota**: nombre (obligatorio, 1–60 caracteres), raza (≤80), fecha de nacimiento
+   (real, ≥ 1990-01-01 y no futura), peso en kg (> 0 y ≤ 150, hasta dos decimales), sexo (`macho` o
+   `hembra`) y observaciones (≤2000). Todo opcional salvo el nombre. Sin fotografía (fase posterior).
+2. **Eliminación definitiva con confirmación** (borrado físico, `DELETE`). Sustituye a la idea
+   inicial de archivar; si más adelante los registros de entrenamiento (Fase 4) deben conservar el
+   historial, habrá que revisar esta decisión (hoy no hay registros asociados).
+3. **Límite de 50 mascotas por usuario** (409 `PET_LIMIT_REACHED`).
+4. **Aislamiento**: el propietario sale siempre de la sesión; toda consulta filtra por `user_id` y una
+   mascota ajena responde igual que una inexistente (404). `ON DELETE CASCADE` desde `users`.
+
+**Avance**
+
+- [x] Esquemas Zod compartidos (`shared/src/pets.ts`), repositorio y API `/api/pets` (`GET` y `POST`
+      en la colección; `GET`, `PUT` y `DELETE` en `/:petId`). Sesión obligatoria y, en las que
+      cambian estado, CSRF y Origin. Con tests unitarios y de integración.
+- [x] Migración `create-pets` (reversible; el `down` se niega a borrar si hay filas).
+      **No aplicada en `dogapp_dev` ni en `dogapp_test`**: los tests de integración de mascotas
+      (`pets.int.test.ts`) no se han podido ejecutar hasta aplicarla en `dogapp_test`
+      (`npm run migrate:up:test`).
+- [x] Interfaz: listado, alta, ficha, edición y eliminación con confirmación; «Mis mascotas» activo en
+      el menú y contador real en el inicio.
+- [ ] Formato de la edad (años y meses, semanas para cachorros...): **[PENDIENTE]**; hoy solo se muestra la
+      fecha de nacimiento.
+- [ ] Fecha de nacimiento aproximada o desconocida: **[PENDIENTE]**.
+- [ ] Fotografía de la mascota (fase posterior) y página de perfil de la persona usuaria.
 
 **Criterios de aceptación**
 
 - Un usuario solo ve y modifica sus mascotas (con test de aislamiento).
-- Archivar no elimina datos asociados; las archivadas se excluyen del listado por defecto.
-- La edad se calcula correctamente, incluidos los casos límite (cumpleaños, 29 de febrero).
+- La edad se calcula correctamente, incluidos los casos límite (cumpleaños, 29 de febrero) cuando se
+  muestre.
 
 ---
 

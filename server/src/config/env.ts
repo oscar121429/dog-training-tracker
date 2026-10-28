@@ -75,6 +75,8 @@ const envSchema = z
     RESEND_API_KEY: z.string().optional(),
     EMAIL_FROM: z.string().optional(),
     EMAIL_LOGO_URL: z.string().optional(),
+    // Buzón de correo de desarrollo (email/devMailbox.ts). Desactivado por defecto.
+    DEV_MAILBOX: z.enum(['true', 'false']).optional(),
   })
   .superRefine((env, context) => {
     // Los mensajes nunca incluyen el valor de la variable.
@@ -121,6 +123,24 @@ const envSchema = z
         path: ['RESEND_API_KEY'],
         message: 'es obligatoria si se define EMAIL_FROM',
       });
+    }
+    // El buzón de desarrollo guarda los enlaces de verificación en disco: solo con
+    // NODE_ENV=development y nunca junto con un proveedor real de correo.
+    if (env.DEV_MAILBOX === 'true') {
+      if (env.NODE_ENV !== 'development') {
+        context.addIssue({
+          code: 'custom',
+          path: ['DEV_MAILBOX'],
+          message: 'solo puede activarse con NODE_ENV=development (nunca en producción)',
+        });
+      }
+      if (env.RESEND_API_KEY !== undefined || env.EMAIL_FROM !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['DEV_MAILBOX'],
+          message: 'no se puede combinar con RESEND_API_KEY / EMAIL_FROM',
+        });
+      }
     }
     if (env.NODE_ENV === 'production') {
       for (const name of ['RESEND_API_KEY', 'EMAIL_FROM'] as const) {
@@ -183,6 +203,7 @@ const envSchema = z
   .transform((env) => ({
     ...env,
     APP_ORIGIN: env.APP_ORIGIN ?? DEFAULT_DEV_APP_ORIGIN,
+    DEV_MAILBOX: env.DEV_MAILBOX === 'true',
     // false (por defecto) o el número de saltos que Express debe considerar de confianza.
     TRUST_PROXY:
       env.TRUST_PROXY === undefined || env.TRUST_PROXY === 'false'

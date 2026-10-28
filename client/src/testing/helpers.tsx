@@ -1,3 +1,4 @@
+import type { Pet } from '@dog-training/shared';
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '../App';
@@ -24,4 +25,17 @@ export const deferred = <T,>() => {
   return { promise, resolve };
 };
 
-export const PRIVATE_TEXT = 'Progreso de tu perro';
+export const PRIVATE_TEXT = 'Actividad reciente';
+
+// Mascota de ejemplo para las pruebas (datos ficticios).
+export const PET: Pet = {
+  id: '5d1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b11',
+  name: 'Luna',
+  breed: 'Border collie',
+  birthDate: '2022-02-28',
+  weightKg: 12.5,
+  sex: 'hembra',
+  notes: 'Muy activa',
+  createdAt: '2026-10-28T10:00:00.000Z',
+  updatedAt: '2026-10-28T10:00:00.000Z',
+};

@@ -277,3 +277,58 @@ describe('loadEnv: correo de verificación (Resend)', () => {
     expect(loadEnv({ ...production, ...emailVars }).EMAIL_LOGO_URL).toBeUndefined();
   });
 });
+
+describe('loadEnv: DEV_MAILBOX (buzón de correo de desarrollo)', () => {
+  const productionBase = {
+    ...base,
+    NODE_ENV: 'production',
+    APP_ORIGIN: 'https://app.example.com',
+    LOG_HASH_KEY: 'k'.repeat(40),
+  };
+
+  it('está desactivado por defecto', () => {
+    expect(loadEnv({ ...base }).DEV_MAILBOX).toBe(false);
+    expect(loadEnv({ ...base, DEV_MAILBOX: 'false' }).DEV_MAILBOX).toBe(false);
+  });
+
+  it('se activa solo con DEV_MAILBOX=true en desarrollo', () => {
+    expect(loadEnv({ ...base, DEV_MAILBOX: 'true' }).DEV_MAILBOX).toBe(true);
+    expect(loadEnv({ ...base, NODE_ENV: 'development', DEV_MAILBOX: 'true' }).DEV_MAILBOX).toBe(
+      true,
+    );
+  });
+
+  it('no se puede habilitar en producción ni, por precaución, en pruebas', () => {
+    expect(() => loadEnv({ ...productionBase, ...emailVars, DEV_MAILBOX: 'true' })).toThrow(
+      /DEV_MAILBOX: solo puede activarse con NODE_ENV=development/,
+    );
+    expect(() => loadEnv({ ...productionBase, DEV_MAILBOX: 'true' })).toThrow(
+      /DEV_MAILBOX: solo puede activarse con NODE_ENV=development/,
+    );
+    expect(() => loadEnv({ ...base, NODE_ENV: 'test', DEV_MAILBOX: 'true' })).toThrow(
+      /DEV_MAILBOX/,
+    );
+  });
+
+  it('desactivado no afecta a producción', () => {
+    expect(loadEnv({ ...productionBase, ...emailVars, DEV_MAILBOX: 'false' }).DEV_MAILBOX).toBe(
+      false,
+    );
+  });
+
+  it('no se combina con las credenciales de Resend', () => {
+    expect(() => loadEnv({ ...base, ...emailVars, DEV_MAILBOX: 'true' })).toThrow(
+      /DEV_MAILBOX: no se puede combinar/,
+    );
+  });
+
+  it('solo admite "true" o "false" y los errores no muestran el valor', () => {
+    expect(() => loadEnv({ ...base, DEV_MAILBOX: 'yes' })).toThrow(/DEV_MAILBOX/);
+    expect(() => loadEnv({ ...base, DEV_MAILBOX: '1' })).toThrow(/DEV_MAILBOX/);
+    try {
+      loadEnv({ ...base, DEV_MAILBOX: 'valor-raro-xyz' });
+    } catch (error) {
+      expect(String(error)).not.toContain('valor-raro-xyz');
+    }
+  });
+});

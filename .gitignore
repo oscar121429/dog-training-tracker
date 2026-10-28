@@ -9,5 +9,8 @@ coverage/
 .env.*
 !.env.example
 
+# Buzón de correo de desarrollo (contiene enlaces de verificación)
+.dev-mailbox/
+
 .DS_Store
 Thumbs.db

@@ -1,11 +1,18 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as authService from '../services/auth';
+import * as petsService from '../services/pets';
 import { PRIVATE_TEXT, SESSION, deferred, renderApp } from '../testing/helpers';
 
 vi.mock('../services/auth');
+vi.mock('../services/pets');
 const service = vi.mocked(authService);
+const pets = vi.mocked(petsService);
+
+beforeEach(() => {
+  pets.listPets.mockResolvedValue({ kind: 'ok', data: [] });
+});
 
 afterEach(() => {
   cleanup();

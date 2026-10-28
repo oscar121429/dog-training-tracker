@@ -1,27 +1,13 @@
-import { useState } from 'react';
-import { Link, Outlet, useNavigate } from 'react-router-dom';
+import { Link, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { useSignOut } from '../auth/useSignOut';
 import { linkClass, secondaryButtonClass } from './ui';
 
-// Marco común: cabecera con la marca (solo texto: el logotipo oficial aún no está en el proyecto) y
-// navegación según el estado de la sesión.
+// Marco de las páginas públicas: cabecera con la marca (solo texto: el logotipo oficial aún no está en
+// el proyecto) y navegación según el estado de la sesión. La zona privada usa AppShell.
 export const Layout = () => {
-  const { state, signOut } = useAuth();
-  const navigate = useNavigate();
-  const [closing, setClosing] = useState(false);
-  const [closeFailed, setCloseFailed] = useState(false);
-
-  const handleSignOut = async () => {
-    setClosing(true);
-    setCloseFailed(false);
-    const closed = await signOut();
-    setClosing(false);
-    if (closed) {
-      navigate('/login', { replace: true });
-    } else {
-      setCloseFailed(true);
-    }
-  };
+  const { state } = useAuth();
+  const { closing, failed, run } = useSignOut();
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -38,7 +24,7 @@ export const Layout = () => {
                 </Link>
                 <button
                   type="button"
-                  onClick={() => void handleSignOut()}
+                  onClick={() => void run()}
                   disabled={closing}
                   className={secondaryButtonClass}
                 >
@@ -57,7 +43,7 @@ export const Layout = () => {
             )}
           </nav>
         </div>
-        {closeFailed && (
+        {failed && (
           <p role="alert" className="bg-red-50 px-4 py-2 text-center text-sm text-red-900">
             No hemos podido cerrar la sesión. Inténtalo de nuevo.
           </p>

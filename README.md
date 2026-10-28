@@ -122,6 +122,10 @@ Migraciones actuales:
   `email_verification_tokens` (solo se guarda el hash del token). Su `down` se niega a revertir si hay
   tokens o usuarios verificados. Hay que aplicarla (con tu autorización) en `dogapp_dev` antes de usar
   la API contra esa base; las cuentas que existieran quedan sin verificar.
+- `1793300000000_create-pets`: tabla `pets` de la Fase 2 (propietario, datos de la mascota y
+  restricciones). Su `down` se niega a revertir si hay mascotas. Hay que aplicarla (con tu
+  autorización) en `dogapp_dev` para usar «Mis mascotas», y en `dogapp_test` para ejecutar los tests de
+  integración de mascotas.
 
 ## Seguridad
 

@@ -1,10 +1,14 @@
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthContext';
 import { RequireAuth } from './auth/RequireAuth';
+import { AppShell } from './components/AppShell';
 import { Layout } from './components/Layout';
 import { DashboardPage } from './pages/DashboardPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
+import { PetDetailPage } from './pages/PetDetailPage';
+import { PetFormPage } from './pages/PetFormPage';
+import { PetsPage } from './pages/PetsPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
 
@@ -16,15 +20,22 @@ export const App = () => (
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />
-        <Route
-          path="/app"
-          element={
-            <RequireAuth>
-              <DashboardPage />
-            </RequireAuth>
-          }
-        />
         <Route path="*" element={<HomePage />} />
+      </Route>
+      {/* Zona privada: nada se renderiza hasta que el servidor confirma la sesión. */}
+      <Route
+        element={
+          <RequireAuth>
+            <AppShell />
+          </RequireAuth>
+        }
+      >
+        <Route path="/app" element={<DashboardPage />} />
+        <Route path="/app/mascotas" element={<PetsPage />} />
+        <Route path="/app/mascotas/nueva" element={<PetFormPage />} />
+        <Route path="/app/mascotas/:petId" element={<PetDetailPage />} />
+        <Route path="/app/mascotas/:petId/editar" element={<PetFormPage />} />
+        <Route path="/app/*" element={<Navigate to="/app" replace />} />
       </Route>
     </Routes>
   </AuthProvider>

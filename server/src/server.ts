@@ -3,9 +3,15 @@ import { createPostgresAuthService } from './auth/postgresAuthService.js';
 import { createPostgresVerificationService } from './auth/postgresVerificationService.js';
 import { startSessionPurge } from './auth/sessionPurge.js';
 import { createSessionRepository } from './auth/sessionRepository.js';
+import { createPetRepository } from './pets/petRepository.js';
 import { loadDotEnvFile, loadEnv } from './config/env.js';
 import { buildHttpConfig } from './config/http.js';
 import { checkDatabase, createPool } from './db/pool.js';
+import {
+  DEV_MAILBOX_DIR_NAME,
+  createDevMailboxMailer,
+  defaultDevMailboxDir,
+} from './email/devMailbox.js';
 import { createDisabledMailer, type Mailer } from './email/mailer.js';
 import { createResendMailer } from './email/resendMailer.js';
 import { createEmailLogId } from './logging/emailLogId.js';
@@ -23,7 +29,13 @@ const main = async (): Promise<void> => {
   // Correo de verificación. Sin RESEND_API_KEY y EMAIL_FROM (solo se permite fuera de producción) NO
   // se envía nada: ni llamadas de red ni mensajes en el log. Los valores nunca se imprimen.
   let mailer: Mailer = createDisabledMailer();
-  if (env.RESEND_API_KEY !== undefined && env.EMAIL_FROM !== undefined) {
+  if (env.DEV_MAILBOX) {
+    // Solo desarrollo (la validación de entorno lo impide en producción y junto a Resend).
+    mailer = createDevMailboxMailer({ dir: defaultDevMailboxDir() });
+    console.warn(
+      `Buzón de desarrollo activo: los correos no se envían, se guardan en ${DEV_MAILBOX_DIR_NAME}/ (abre latest.html).`,
+    );
+  } else if (env.RESEND_API_KEY !== undefined && env.EMAIL_FROM !== undefined) {
     mailer = createResendMailer({ apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM });
   } else {
     console.warn(
@@ -41,6 +53,7 @@ const main = async (): Promise<void> => {
     checkDatabase: () => checkDatabase(pool),
     authService,
     verificationService,
+    petRepository: createPetRepository(pool),
     httpConfig,
     // LOG_HASH_KEY solo se usa para derivar los identificadores de correo de los logs; nunca se imprime.
     emailLogId: createEmailLogId(env.LOG_HASH_KEY),

@@ -58,6 +58,7 @@ describe('API_ERROR_CODES', () => {
       rateLimited: 'RATE_LIMITED',
       emailNotVerified: 'EMAIL_NOT_VERIFIED',
       invalidVerificationToken: 'INVALID_VERIFICATION_TOKEN',
+      petLimitReached: 'PET_LIMIT_REACHED',
     });
   });
 });

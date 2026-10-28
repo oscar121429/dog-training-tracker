@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs';
+import path from 'node:path';
 import type pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { generateVerificationToken, hashVerificationToken } from '../auth/verificationTokens.js';
@@ -6,6 +8,7 @@ import { migrateTestDatabase } from './prepareTestDatabase.js';
 import { resetTestDatabase } from './testDatabase.js';
 
 const MIGRATION = '1793124816616_add-email-verification';
+const MIGRATIONS_DIR = path.resolve(import.meta.dirname, '../../migrations');
 
 describe('migración add-email-verification (PostgreSQL de pruebas)', () => {
   let pool: pg.Pool;
@@ -15,6 +18,21 @@ describe('migración add-email-verification (PostgreSQL de pruebas)', () => {
 
   const appliedMigrations = async (): Promise<string[]> =>
     (await rows<{ name: string }>('SELECT name FROM pgmigrations ORDER BY id')).map((r) => r.name);
+
+  // node-pg-migrate no permite revertir ni volver a aplicar una migración mientras haya otras POSTERIORES
+  // aplicadas ("Not run migration ... is preceding already run migration"). Por eso, antes de revertir
+  // esta, se revierten (de la más reciente a la más antigua) las posteriores que estén aplicadas; el "up"
+  // posterior las vuelve a aplicar todas en orden. Se ejecuta con la base vacía (beforeEach).
+  const revertWithLaterMigrations = async (): Promise<void> => {
+    const applied = await appliedMigrations();
+    const later = readdirSync(MIGRATIONS_DIR)
+      .map((file) => path.parse(file).name)
+      .filter((name) => name > MIGRATION && applied.includes(name))
+      .sort()
+      .reverse();
+    for (const name of later) await migrateTestDatabase('down', { quiet: true, file: name });
+    await migrateTestDatabase('down', { quiet: true, file: MIGRATION });
+  };
 
   const tokensTableExists = async (): Promise<boolean> =>
     (
@@ -182,7 +200,7 @@ describe('migración add-email-verification (PostgreSQL de pruebas)', () => {
     it('con usuarios sin verificar y sin tokens SÍ se puede revertir (sin perder usuarios) y volver a aplicar', async () => {
       await insertUser('ana@example.com', false);
       try {
-        await migrateTestDatabase('down', { quiet: true, file: MIGRATION });
+        await revertWithLaterMigrations();
 
         expect(await tokensTableExists()).toBe(false);
         expect(await verifiedColumnExists()).toBe(false);
@@ -208,7 +226,7 @@ describe('migración add-email-verification (PostgreSQL de pruebas)', () => {
 
     it('revertir con las tablas vacías no deja la base inconsistente: users y sessions siguen funcionando', async () => {
       try {
-        await migrateTestDatabase('down', { quiet: true, file: MIGRATION });
+        await revertWithLaterMigrations();
         const id = await insertUserWithoutVerificationColumn();
         expect(id).toMatch(/^[0-9a-f-]{36}$/);
       } finally {
