@@ -1,13 +1,51 @@
-import { resendVerificationResponseSchema, verifyEmailResponseSchema } from '@dog-training/shared';
+import {
+  API_ERROR_CODES,
+  authSessionResponseSchema,
+  registerResponseSchema,
+  resendVerificationResponseSchema,
+  verifyEmailResponseSchema,
+  type AuthSessionResponse,
+  type LoginRequestInput,
+  type RegisterRequestInput,
+} from '@dog-training/shared';
 
 // Resultado de cada operación, sin exponer detalles del servidor ni del error.
 export type VerifyEmailOutcome = 'verified' | 'invalid' | 'rate_limited' | 'error';
 export type ResendOutcome = 'accepted' | 'rate_limited' | 'invalid_email' | 'error';
 
-const postJson = async (path: string, body: unknown): Promise<Response> =>
+export type RegisterOutcome =
+  | { kind: 'created'; email: string; emailSent: boolean }
+  | { kind: 'password_too_common' }
+  // Correo ya registrado (409). La interfaz no debe confirmarlo: mensaje genérico.
+  | { kind: 'unavailable' }
+  | { kind: 'validation' }
+  | { kind: 'rate_limited' }
+  | { kind: 'error' };
+
+export type LoginOutcome =
+  | { kind: 'ok'; session: AuthSessionResponse }
+  | { kind: 'invalid_credentials' }
+  | { kind: 'email_not_verified' }
+  | { kind: 'validation' }
+  | { kind: 'rate_limited' }
+  | { kind: 'error' };
+
+export type SessionOutcome =
+  | { kind: 'authenticated'; session: AuthSessionResponse }
+  | { kind: 'anonymous' }
+  | { kind: 'error' };
+
+// 'done' incluye 401: si la sesión ya no existe, la persona ya está desconectada.
+export type LogoutOutcome = 'done' | 'error';
+
+const postJson = async (
+  path: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Promise<Response> =>
   fetch(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
     credentials: 'same-origin',
   });
@@ -60,6 +98,76 @@ export const resendVerification = async (email: string): Promise<ResendOutcome> 
     if (response.status === 429) return 'rate_limited';
     if (errorCodeOf(body) === 'VALIDATION_ERROR') return 'invalid_email';
     return 'error';
+  } catch {
+    return 'error';
+  }
+};
+
+// Crea la cuenta. NO inicia sesión: la cuenta queda pendiente de verificar el correo.
+export const register = async (input: RegisterRequestInput): Promise<RegisterOutcome> => {
+  try {
+    const response = await postJson('/api/auth/register', input);
+    const body = await readJson(response);
+    if (response.status === 201) {
+      const parsed = registerResponseSchema.safeParse(body);
+      return parsed.success
+        ? { kind: 'created', email: parsed.data.user.email, emailSent: parsed.data.emailSent }
+        : { kind: 'error' };
+    }
+    if (response.status === 429) return { kind: 'rate_limited' };
+    const code = errorCodeOf(body);
+    if (code === API_ERROR_CODES.emailTaken) return { kind: 'unavailable' };
+    if (code === API_ERROR_CODES.passwordTooCommon) return { kind: 'password_too_common' };
+    if (code === API_ERROR_CODES.validationError) return { kind: 'validation' };
+    return { kind: 'error' };
+  } catch {
+    return { kind: 'error' };
+  }
+};
+
+// Inicia sesión. La cookie HttpOnly la gestiona el navegador; el token CSRF llega en el cuerpo y
+// solo debe guardarse en memoria.
+export const login = async (input: LoginRequestInput): Promise<LoginOutcome> => {
+  try {
+    const response = await postJson('/api/auth/login', input);
+    const body = await readJson(response);
+    if (response.status === 200) {
+      const parsed = authSessionResponseSchema.safeParse(body);
+      return parsed.success ? { kind: 'ok', session: parsed.data } : { kind: 'error' };
+    }
+    if (response.status === 429) return { kind: 'rate_limited' };
+    const code = errorCodeOf(body);
+    if (code === API_ERROR_CODES.invalidCredentials) return { kind: 'invalid_credentials' };
+    if (code === API_ERROR_CODES.emailNotVerified) return { kind: 'email_not_verified' };
+    if (code === API_ERROR_CODES.validationError) return { kind: 'validation' };
+    return { kind: 'error' };
+  } catch {
+    return { kind: 'error' };
+  }
+};
+
+// Consulta la sesión actual (método seguro, sin CSRF). 401 = sin sesión válida.
+export const fetchSession = async (signal?: AbortSignal): Promise<SessionOutcome> => {
+  try {
+    const response = await fetch('/api/auth/session', { credentials: 'same-origin', signal });
+    if (response.status === 401) return { kind: 'anonymous' };
+    if (!response.ok) return { kind: 'error' };
+    const parsed = authSessionResponseSchema.safeParse(await readJson(response));
+    return parsed.success ? { kind: 'authenticated', session: parsed.data } : { kind: 'error' };
+  } catch {
+    return { kind: 'error' };
+  }
+};
+
+// Cierra la sesión: operación autenticada que cambia estado, así que lleva X-CSRF-Token.
+export const logout = async (csrfToken: string): Promise<LogoutOutcome> => {
+  try {
+    const response = await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': csrfToken },
+      credentials: 'same-origin',
+    });
+    return response.status === 204 || response.status === 401 ? 'done' : 'error';
   } catch {
     return 'error';
   }

@@ -10,7 +10,11 @@ export default defineConfig({
         test: {
           name: 'unit',
           environment: 'node',
-          include: ['src/**/*.test.ts', '../shared/src/**/*.test.ts'],
+          include: [
+            'src/**/*.test.ts',
+            '../shared/src/**/*.test.ts',
+            '../client/src/**/*.test.{ts,tsx}',
+          ],
           exclude: ['src/**/*.int.test.ts'],
           env: { NODE_ENV: 'test' },
         },
