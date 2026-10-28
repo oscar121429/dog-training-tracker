@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { countCharacters, optionalText } from './text.js';
 
 // Mascotas (Fase 2). Los mismos esquemas validan el formulario del cliente y el cuerpo de la API.
 
@@ -9,17 +10,6 @@ export const PET_WEIGHT_MAX_KG = 150;
 export const PET_MIN_BIRTH_DATE = '1990-01-01';
 export const MAX_PETS_PER_USER = 50;
 export const PET_SEXES = ['macho', 'hembra'] as const;
-
-const countCharacters = (value: string): number => Array.from(value).length;
-
-// Texto opcional: se recorta y una cadena vacía o ausente equivale a "sin valor" (null).
-const optionalText = (max: number, tooLong: string) =>
-  z
-    .string({ error: 'El valor no es válido' })
-    .trim()
-    .refine((value) => countCharacters(value) <= max, { error: tooLong })
-    .nullish()
-    .transform((value) => (value === undefined || value === null || value === '' ? null : value));
 
 const isRealDate = (value: string): boolean => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);

@@ -3,6 +3,7 @@ import { createPostgresAuthService } from './auth/postgresAuthService.js';
 import { createPostgresVerificationService } from './auth/postgresVerificationService.js';
 import { startSessionPurge } from './auth/sessionPurge.js';
 import { createSessionRepository } from './auth/sessionRepository.js';
+import { createExerciseRepository } from './exercises/exerciseRepository.js';
 import { createPetRepository } from './pets/petRepository.js';
 import { loadDotEnvFile, loadEnv } from './config/env.js';
 import { buildHttpConfig } from './config/http.js';
@@ -54,6 +55,7 @@ const main = async (): Promise<void> => {
     authService,
     verificationService,
     petRepository: createPetRepository(pool),
+    exerciseRepository: createExerciseRepository(pool),
     httpConfig,
     // LOG_HASH_KEY solo se usa para derivar los identificadores de correo de los logs; nunca se imprime.
     emailLogId: createEmailLogId(env.LOG_HASH_KEY),

@@ -1,4 +1,4 @@
-import type { Pet } from '@dog-training/shared';
+import type { Exercise, Pet } from '@dog-training/shared';
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '../App';
@@ -36,6 +36,40 @@ export const PET: Pet = {
   weightKg: 12.5,
   sex: 'hembra',
   notes: 'Muy activa',
+  createdAt: '2026-10-28T10:00:00.000Z',
+  updatedAt: '2026-10-28T10:00:00.000Z',
+};
+
+// Ejercicios de ejemplo (datos ficticios): uno predefinido y uno personalizado.
+const level = (id: string, difficulty: Exercise['levels'][number]['difficulty']) => ({
+  id,
+  difficulty,
+  instructions: 'Instrucciones del nivel ' + difficulty,
+  successCriteria: 'Criterio del nivel ' + difficulty,
+});
+
+export const GLOBAL_EXERCISE: Exercise = {
+  id: '7a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b01',
+  scope: 'global',
+  name: 'Sentado',
+  category: 'obediencia',
+  description: 'Que se siente cuando se lo pides.',
+  levels: [
+    level('8a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b11', 'facil'),
+    level('8a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b12', 'intermedio'),
+    level('8a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b13', 'avanzado'),
+  ],
+  createdAt: '2026-10-28T10:00:00.000Z',
+  updatedAt: '2026-10-28T10:00:00.000Z',
+};
+
+export const CUSTOM_EXERCISE: Exercise = {
+  id: '7a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b02',
+  scope: 'custom',
+  name: 'Giro propio',
+  category: 'correa',
+  description: null,
+  levels: [level('8a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b21', 'facil')],
   createdAt: '2026-10-28T10:00:00.000Z',
   updatedAt: '2026-10-28T10:00:00.000Z',
 };

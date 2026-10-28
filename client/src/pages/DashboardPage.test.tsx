@@ -21,10 +21,10 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-const PENDING = ['Ejercicios', 'Historial', 'Estadísticas'];
+const PENDING = ['Historial', 'Estadísticas'];
 
 describe('Dashboard', () => {
-  it('muestra la navegación: Inicio y Mis mascotas son enlaces; el resto figura como pendiente', async () => {
+  it('muestra la navegación: Inicio, Mis mascotas y Ejercicios son enlaces; el resto figura como pendiente', async () => {
     renderApp('/app');
     const nav = await screen.findByRole('navigation', { name: 'Navegación de la aplicación' });
 
@@ -33,6 +33,9 @@ describe('Dashboard', () => {
     expect(home.getAttribute('aria-current')).toBe('page');
     expect(within(nav).getByRole('link', { name: 'Mis mascotas' }).getAttribute('href')).toBe(
       '/app/mascotas',
+    );
+    expect(within(nav).getByRole('link', { name: 'Ejercicios' }).getAttribute('href')).toBe(
+      '/app/ejercicios',
     );
     for (const label of PENDING) {
       expect(within(nav).queryByRole('link', { name: label })).toBeNull();
@@ -100,7 +103,7 @@ describe('Dashboard', () => {
   });
 
   it('una subruta privada desconocida vuelve al inicio, sin salir de la zona protegida', async () => {
-    renderApp('/app/ejercicios');
+    renderApp('/app/estadisticas');
     expect(await screen.findByText(PRIVATE_TEXT)).toBeTruthy();
   });
 });

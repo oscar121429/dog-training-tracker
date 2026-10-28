@@ -10,12 +10,12 @@ import { PendingBadge, secondaryButtonClass } from './ui';
 
 type NavItem = { label: string; icon: IconName; to?: string; end?: boolean };
 
-// Inicio y Mis mascotas existen. El resto se muestra como pendiente (sin enlace) hasta que su fase del roadmap
+// Inicio, Mis mascotas y Ejercicios existen. El resto se muestra como pendiente (sin enlace) hasta que su fase del roadmap
 // esté implementada: no se simula que funcionan.
 const NAV_ITEMS: NavItem[] = [
   { label: 'Inicio', icon: 'home', to: '/app', end: true },
   { label: 'Mis mascotas', icon: 'paw', to: '/app/mascotas' },
-  { label: 'Ejercicios', icon: 'dumbbell' },
+  { label: 'Ejercicios', icon: 'dumbbell', to: '/app/ejercicios' },
   { label: 'Historial', icon: 'clock' },
   { label: 'Estadísticas', icon: 'chart' },
 ];

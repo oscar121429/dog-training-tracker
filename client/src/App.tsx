@@ -4,6 +4,9 @@ import { RequireAuth } from './auth/RequireAuth';
 import { AppShell } from './components/AppShell';
 import { Layout } from './components/Layout';
 import { DashboardPage } from './pages/DashboardPage';
+import { ExerciseDetailPage } from './pages/ExerciseDetailPage';
+import { ExerciseFormPage } from './pages/ExerciseFormPage';
+import { ExercisesPage } from './pages/ExercisesPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { PetDetailPage } from './pages/PetDetailPage';
@@ -35,6 +38,10 @@ export const App = () => (
         <Route path="/app/mascotas/nueva" element={<PetFormPage />} />
         <Route path="/app/mascotas/:petId" element={<PetDetailPage />} />
         <Route path="/app/mascotas/:petId/editar" element={<PetFormPage />} />
+        <Route path="/app/ejercicios" element={<ExercisesPage />} />
+        <Route path="/app/ejercicios/nuevo" element={<ExerciseFormPage />} />
+        <Route path="/app/ejercicios/:exerciseId" element={<ExerciseDetailPage />} />
+        <Route path="/app/ejercicios/:exerciseId/editar" element={<ExerciseFormPage />} />
         <Route path="/app/*" element={<Navigate to="/app" replace />} />
       </Route>
     </Routes>

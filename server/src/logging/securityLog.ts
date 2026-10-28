@@ -33,7 +33,8 @@ export type SecurityEvent =
   | 'verification_resend_failed'
   | 'email_verified'
   | 'verification_token_rejected'
-  | 'pet_limit_reached';
+  | 'pet_limit_reached'
+  | 'exercise_limit_reached';
 
 const WARN_EVENTS: ReadonlySet<SecurityEvent> = new Set([
   'origin_rejected',
@@ -51,6 +52,7 @@ const WARN_EVENTS: ReadonlySet<SecurityEvent> = new Set([
   'verification_resend_failed',
   'verification_token_rejected',
   'pet_limit_reached',
+  'exercise_limit_reached',
 ]);
 
 export interface SecurityLogFields {
@@ -103,6 +105,7 @@ const EVENT_FIELDS: Record<SecurityEvent, readonly FieldName[]> = {
   email_verified: ['userId'],
   verification_token_rejected: [],
   pet_limit_reached: ['userId'],
+  exercise_limit_reached: ['userId'],
 };
 
 export interface SecurityLogger {

@@ -126,6 +126,10 @@ Migraciones actuales:
   restricciones). Su `down` se niega a revertir si hay mascotas. Hay que aplicarla (con tu
   autorización) en `dogapp_dev` para usar «Mis mascotas», y en `dogapp_test` para ejecutar los tests de
   integración de mascotas.
+- `1793400000000_create-exercises`: tablas `exercises` y `exercise_levels` de la Fase 3 y el catálogo
+  inicial de 15 ejercicios predefinidos (3 niveles cada uno). Su `down` se niega a revertir si hay
+  ejercicios personalizados. Hay que aplicarla (con tu autorización) en `dogapp_dev` para usar
+  «Ejercicios», y en `dogapp_test` para los tests de integración del catálogo.
 
 ## Seguridad
 

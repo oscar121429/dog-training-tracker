@@ -1,6 +1,7 @@
 import type { AppDependencies } from '../app.js';
 import type { AuthService } from '../auth/authService.js';
 import type { VerificationService } from '../auth/verificationService.js';
+import type { ExerciseRepository } from '../exercises/exerciseRepository.js';
 import type { PetRepository } from '../pets/petRepository.js';
 import { buildHttpConfig } from '../config/http.js';
 import { createEmailLogId } from '../logging/emailLogId.js';
@@ -57,6 +58,14 @@ export const createUnusedPetRepository = (): PetRepository => {
   return { list: unused, get: unused, create: unused, update: unused, delete: unused };
 };
 
+// Repositorio de ejercicios para pruebas que no lo usan: cualquier uso inesperado falla.
+export const createUnusedExerciseRepository = (): ExerciseRepository => {
+  const unused = async (): Promise<never> => {
+    throw new Error('exerciseRepository no debería usarse en esta prueba');
+  };
+  return { list: unused, get: unused, create: unused, update: unused, delete: unused };
+};
+
 // Dependencias completas de createApp para pruebas: solo hay que indicar lo que cambia.
 export const testAppDeps = (
   overrides: Partial<AppDependencies> & Pick<AppDependencies, 'checkDatabase'>,
@@ -64,6 +73,7 @@ export const testAppDeps = (
   authService: createUnusedAuthService(),
   verificationService: createUnusedVerificationService(),
   petRepository: createUnusedPetRepository(),
+  exerciseRepository: createUnusedExerciseRepository(),
   httpConfig: testHttpConfig,
   emailLogId: testEmailLogId,
   rateLimits: unlimitedRateLimits,

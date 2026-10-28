@@ -15,7 +15,9 @@ import {
 import { createSecurityHeaders } from './middleware/securityHeaders.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
+import { createExercisesRouter } from './routes/exercises.js';
 import { createPetsRouter } from './routes/pets.js';
+import type { ExerciseRepository } from './exercises/exerciseRepository.js';
 import type { PetRepository } from './pets/petRepository.js';
 
 export interface AppDependencies {
@@ -26,6 +28,7 @@ export interface AppDependencies {
   authService: AuthService;
   verificationService: VerificationService;
   petRepository: PetRepository;
+  exerciseRepository: ExerciseRepository;
   httpConfig: HttpConfig;
   emailLogId: EmailLogId;
   // Por defecto escribe en la consola (lista blanca de campos; ver logging/securityLog.ts).
@@ -53,6 +56,7 @@ export const createApp = (deps: AppDependencies): Express => {
   app.use('/api/auth', noStore);
   // Los datos de las mascotas son privados: tampoco se guardan en cachés.
   app.use('/api/pets', noStore);
+  app.use('/api/exercises', noStore);
   // Origin exacto en las peticiones que cambian estado, ANTES de procesar ningún cuerpo.
   app.use('/api', createOriginCheck(deps.httpConfig, logger));
   // Límites por IP de registro y login, también antes de analizar el cuerpo (no lo necesitan).
@@ -80,6 +84,16 @@ export const createApp = (deps: AppDependencies): Express => {
     '/api/pets',
     createPetsRouter({
       petRepository: deps.petRepository,
+      authService: deps.authService,
+      httpConfig: deps.httpConfig,
+      logger,
+    }),
+  );
+
+  app.use(
+    '/api/exercises',
+    createExercisesRouter({
+      exerciseRepository: deps.exerciseRepository,
       authService: deps.authService,
       httpConfig: deps.httpConfig,
       logger,

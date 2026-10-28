@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PetsOutcome } from '../services/pets';
+import type { ApiOutcome } from '../services/api';
 import { useAuth } from './AuthContext';
 
 export type Remote<T> =
@@ -14,7 +14,7 @@ type Settled<T> = Exclude<Remote<T>, { status: 'loading' }>;
 // vuelve a comprobar la sesión: si ya no es válida, RequireAuth redirige a /login. Si el efecto se
 // desmonta antes de terminar, el resultado se ignora. Mientras el resultado guardado no corresponda a
 // la petición actual, el estado es "loading" (se deriva al renderizar, sin setState en el efecto).
-export const useRemote = <T>(load: () => Promise<PetsOutcome<T>>, key: string) => {
+export const useRemote = <T>(load: () => Promise<ApiOutcome<T>>, key: string) => {
   const { refresh } = useAuth();
   const [attempt, setAttempt] = useState(0);
   const [settled, setSettled] = useState<{ token: string; value: Settled<T> } | null>(null);

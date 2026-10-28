@@ -11,15 +11,15 @@ canino (mascotas, ejercicios y registros diarios de progreso).
 
 ## Resumen
 
-| Fase | Nombre                            | Estado                                            |
-| ---- | --------------------------------- | ------------------------------------------------- |
-| 0    | Cimientos                         | Completada y validada (falta prueba de BD caída)  |
-| 1    | Autenticación y base multiusuario | En curso (esquemas Zod y migración de tablas)     |
-| 2    | Perfil y gestión de mascotas      | En curso (CRUD implementado; migración pendiente) |
-| 3    | Catálogo de ejercicios            | No iniciada; hay decisiones pendientes            |
-| 4    | Registros de entrenamiento        | No iniciada; hay decisiones pendientes            |
-| 5    | Panel de progreso                 | No iniciada; hay decisiones pendientes            |
-| 6    | Preparación para producción       | No iniciada                                       |
+| Fase | Nombre                            | Estado                                           |
+| ---- | --------------------------------- | ------------------------------------------------ |
+| 0    | Cimientos                         | Completada y validada (falta prueba de BD caída) |
+| 1    | Autenticación y base multiusuario | En curso (esquemas Zod y migración de tablas)    |
+| 2    | Perfil y gestión de mascotas      | En curso (CRUD implementado y migrado)           |
+| 3    | Catálogo de ejercicios            | Implementada; migración pendiente de aplicar     |
+| 4    | Registros de entrenamiento        | No iniciada; hay decisiones pendientes           |
+| 5    | Panel de progreso                 | No iniciada; hay decisiones pendientes           |
+| 6    | Preparación para producción       | No iniciada                                      |
 
 ---
 
@@ -206,9 +206,8 @@ administrativos y bloqueo de cuenta.
       en la colección; `GET`, `PUT` y `DELETE` en `/:petId`). Sesión obligatoria y, en las que
       cambian estado, CSRF y Origin. Con tests unitarios y de integración.
 - [x] Migración `create-pets` (reversible; el `down` se niega a borrar si hay filas).
-      **No aplicada en `dogapp_dev` ni en `dogapp_test`**: los tests de integración de mascotas
-      (`pets.int.test.ts`) no se han podido ejecutar hasta aplicarla en `dogapp_test`
-      (`npm run migrate:up:test`).
+      Aplicada en `dogapp_dev` y en `dogapp_test`; los tests de integración de mascotas
+      (`pets.int.test.ts`) pasan.
 - [x] Interfaz: listado, alta, ficha, edición y eliminación con confirmación; «Mis mascotas» activo en
       el menú y contador real en el inicio.
 - [ ] Formato de la edad (años y meses, semanas para cachorros...): **[PENDIENTE]**; hoy solo se muestra la
@@ -226,23 +225,56 @@ administrativos y bloqueo de cuenta.
 
 ## Fase 3 — Catálogo de ejercicios
 
-**Objetivo**: crear y gestionar ejercicios de adiestramiento.
+**Objetivo**: catálogo de ejercicios de adiestramiento (predefinidos y personalizados), preparado para
+que la Fase 4 registre sesiones por mascota y ejercicio.
 
-**Alcance**: crear, editar y archivar ejercicios. La forma de relacionarlos con usuarios o mascotas
-depende de las decisiones pendientes.
+**Decisiones [DECIDIDO] (acordadas el 2026-10-28)**
 
-**Decisiones pendientes [PENDIENTE] — no implementar hasta acordarlas**
+1. **Catálogo común y personalizado**: ejercicios predefinidos globales (de solo lectura para todos) y
+   ejercicios personalizados que pertenecen a una persona. Se guardan en la misma tabla
+   (`exercises`): `user_id` nulo = predefinido (con `slug` estable); con valor = personalizado (sin
+   `slug`), garantizado por una restricción. Los predefinidos nunca se modifican desde la API.
+2. **Niveles**: cada ejercicio tiene de uno a tres niveles (`facil`, `intermedio`, `avanzado`) en
+   `exercise_levels`, con instrucciones y criterio de éxito propios. No hay indicador de «dominado»:
+   completar un nivel no implica dominar el ejercicio en todos los contextos.
+3. **Sin tabla de asignación a mascotas**: el catálogo no se duplica por perro. En la Fase 4 cada
+   sesión se asociará a una mascota (`pets.id`) y a un nivel (`exercise_levels.id`); esa fila ya
+   expresa la relación. Los niveles conservan su id al editar un ejercicio.
+4. **Campos**: nombre (1–80), categoría (`obediencia`, `correa`, `soledad`, `objetos`,
+   `socializacion`), descripción opcional (≤1000) y, por nivel, instrucciones (≤2000) y criterio de
+   éxito (≤500).
+5. **Catálogo inicial**: 15 ejercicios (3 por categoría) con sus 3 niveles, cargados por la propia
+   migración de forma idempotente. Es una propuesta inicial, no un catálogo cerrado. Refuerzo
+   positivo y progresión gradual; los de soledad avisan de que se avanza solo con el perro relajado.
+6. **Eliminación de personalizados**: definitiva y con confirmación. Hasta la Fase 4 no hay registros
+   asociados.
+7. **Límite de 100 ejercicios personalizados por usuario** (409 `EXERCISE_LIMIT_REACHED`).
 
-- ¿Catálogo común, catálogo por usuario, o ambos (ejercicios base más personalizados)?
-- ¿Un ejercicio se asigna a cada mascota o es global para el usuario?
-- Campos del ejercicio (nombre, descripción, categoría, dificultad, orden...).
-- ¿Se pueden archivar o borrar ejercicios con registros asociados?
-- ¿Se parte de un catálogo inicial precargado? ¿Cuál?
+**Avance**
 
-**Criterios de aceptación** (provisionales, a concretar tras las decisiones)
+- [x] Esquemas Zod compartidos (`shared/src/exercises.ts`), repositorio y API `/api/exercises`
+      (`GET` y `POST` en la colección; `GET`, `PUT` y `DELETE` en `/:exerciseId`). Sesión obligatoria y,
+      en las que cambian estado, CSRF y Origin. Un predefinido o un ejercicio ajeno responde 404 al
+      modificar o eliminar.
+- [x] Migración `create-exercises` (reversible; el `down` se niega a borrar si hay ejercicios
+      personalizados). **No aplicada en `dogapp_dev` ni en `dogapp_test`** (pendiente de autorización).
+      Los tests de integración (`exercises.int.test.ts`) no se han podido ejecutar hasta aplicarla en
+      `dogapp_test` con `npm run migrate:up:test`. Nota: `npm run test:int` aplica las migraciones
+      pendientes en `dogapp_test` al arrancar.
+- [x] Interfaz: «Ejercicios» activo en el menú; listado con catálogo predefinido y ejercicios propios
+      diferenciados, búsqueda por nombre y filtros por categoría y dificultad; ficha con los niveles;
+      alta, edición y eliminación con confirmación de ejercicios personalizados.
+- [ ] Archivar en lugar de eliminar ejercicios con sesiones asociadas: **[PENDIENTE]**, a decidir en la
+      Fase 4 (impedir la eliminación o archivar).
+- [ ] Revisión del contenido del catálogo inicial por una persona especialista en adiestramiento
+      (el texto es una propuesta).
+- [ ] Búsqueda y filtros en el servidor (hoy se filtran en el cliente; el catálogo es pequeño).
 
-- Un usuario solo accede a los ejercicios que le pertenecen o están compartidos según la regla acordada.
-- Archivar un ejercicio conserva el historial de registros.
+**Criterios de aceptación**
+
+- Un usuario solo ve los predefinidos y sus propios ejercicios, y solo modifica o elimina los suyos
+  (con tests de aislamiento).
+- Los predefinidos no se pueden modificar ni eliminar desde la API.
 
 ---
 
