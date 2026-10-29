@@ -17,7 +17,8 @@ canino (mascotas, ejercicios y registros diarios de progreso).
 | 1    | Autenticación y base multiusuario | En curso (esquemas Zod y migración de tablas)    |
 | 2    | Perfil y gestión de mascotas      | En curso (CRUD implementado y migrado)           |
 | 3    | Catálogo de ejercicios            | Implementada                                     |
-| 4    | Registros de entrenamiento        | Implementada; migración pendiente de aplicar     |
+| 4    | Registros de entrenamiento        | Registros hechos; turnos migrados solo en test   |
+| 4+   | Planificación diaria por turnos   | Contratos y migración listos; falta el resto     |
 | 5    | Panel de progreso                 | No iniciada; hay decisiones pendientes           |
 | 6    | Preparación para producción       | No iniciada                                      |
 
@@ -97,8 +98,8 @@ garantiza el aislamiento de datos entre usuarios.
 
 - [x] Esquemas Zod de registro y login en `shared/src/auth.ts` (con tests).
 - [x] Migración `create-users-and-sessions`: tablas `users` y `sessions` con sus restricciones e
-      índices, y `down` protegido (bloquea las tablas y no las borra si contienen filas). Probada solo en
-      `dogapp_test`; **no aplicada en `dogapp_dev`**.
+      índices, y `down` protegido (bloquea las tablas y no las borra si contienen filas). Aplicada en
+      `dogapp_dev` y en `dogapp_test`.
 - [x] Tests de integración del esquema (`usersSessionsSchema.int.test.ts`).
 - [x] Fundamentos sin HTTP (`server/src/auth/`): hash Argon2id, lista de contraseñas comunes,
       identificador de sesión y token CSRF, y política de sesión (30 días / 7 días / 5 minutos).
@@ -135,8 +136,8 @@ garantiza el aislamiento de datos entre usuarios.
       (Fase 2).
 - [x] Verificación de cuentas por correo (Etapa 5), con tests unitarios y de integración:
   - Migración reversible `add-email-verification` (`users.email_verified_at` y tabla de tokens con
-    solo el hash SHA-256, un único token activo por usuario, `down` protegido). **Aplicada y probada
-    solo en `dogapp_test`; no aplicada en `dogapp_dev`.**
+    solo el hash SHA-256, un único token activo por usuario, `down` protegido). **Aplicada en
+    `dogapp_dev` y en `dogapp_test`.**
   - El registro crea la cuenta sin verificar y no crea sesión; el login rechaza (403
     `EMAIL_NOT_VERIFIED`) a las cuentas sin verificar con la contraseña correcta; una sesión de una
     cuenta sin verificar nunca se resuelve.
@@ -257,12 +258,9 @@ que la Fase 4 registre sesiones por mascota y ejercicio.
       en las que cambian estado, CSRF y Origin. Un predefinido o un ejercicio ajeno responde 404 al
       modificar o eliminar.
 - [x] Migración `create-exercises` (reversible; el `down` se niega a borrar si hay ejercicios
-      personalizados). **No aplicada en `dogapp_dev` ni en `dogapp_test`** (pendiente de autorización).
-      Los tests de integración (`exercises.int.test.ts`) no se han podido ejecutar hasta aplicarla en
-      `dogapp_test` con `npm run migrate:up:test`. Nota: `npm run test:int` aplica las migraciones
-      pendientes en `dogapp_test` al arrancar. _Actualización:_ la persona responsable del proyecto
-      indica que está aplicada en `dogapp_dev` y `dogapp_test` (no verificado en la sesión de la
-      Fase 4).
+      personalizados). Aplicada en `dogapp_dev` y en `dogapp_test`; los tests de integración
+      (`exercises.int.test.ts`) pasan en `dogapp_test` en la última ejecución comunicada. Nota:
+      `npm run test:int` aplica las migraciones pendientes en `dogapp_test` al arrancar.
 - [x] Interfaz: «Ejercicios» activo en el menú; listado con catálogo predefinido y ejercicios propios
       diferenciados, búsqueda por nombre y filtros por categoría y dificultad; ficha con los niveles;
       alta, edición y eliminación con confirmación de ejercicios personalizados.
@@ -286,14 +284,17 @@ que la Fase 4 registre sesiones por mascota y ejercicio.
 
 **Decisiones [DECIDIDO] (acordadas en la especificación de la Fase 4)**
 
-1. **Sesión**: usuario, mascota, **nivel** de un ejercicio (el ejercicio se deriva del nivel), fecha,
-   puntuación entera de 0 a 4 y observaciones opcionales (≤1.000 caracteres). Sin duración ni
-   repeticiones.
+1. **Sesión**: usuario, mascota, **nivel** de un ejercicio (el ejercicio se deriva del nivel al
+   escribir y se guarda en `exercise_id`, nunca lo envía el cliente), fecha, puntuación entera de 0 a 4
+   y observaciones opcionales (≤1.000 caracteres). Sin duración ni repeticiones. Desde la migración de
+   turnos tiene además un turno opcional (`shift`; ver «Planificación diaria por turnos»).
 2. **Escala**: 0 no lo consigue, incluso con ayuda; 1 necesita mucha ayuda; 2 necesita ayuda parcial;
    3 casi siempre lo consigue, con algunos fallos; 4 cumple el criterio de éxito del nivel. La ausencia
    de sesión **no** es un 0 (no se generan sesiones ni ceros automáticos).
 3. **Sesiones repetidas**: se permiten varias por mascota, ejercicio, nivel y día. **Sin restricción de
-   unicidad.** (Sustituye a la idea inicial de «una puntuación por ejercicio y día».)
+   unicidad** para las sesiones sin turno (`shift = NULL`, las de «Registrar sesión» y las anteriores a
+   los turnos). (Sustituye a la idea inicial de «una puntuación por ejercicio y día».) Las sesiones
+   **con turno** sí tienen una sola puntuación por mascota, ejercicio, fecha y turno.
 4. **Fechas**: de hace 30 días a hoy, ambos incluidos, sin futuras, en `Europe/Madrid`; columna `date`
    (no `timestamp` UTC). Se valida igual al crear y al editar.
 5. **Editar y eliminar** sesiones: permitido, con confirmación al eliminar.
@@ -312,9 +313,9 @@ que la Fase 4 registre sesiones por mascota y ejercicio.
       descrita, ficha de la sesión, y el historial en la ficha de cada mascota y de cada ejercicio.
       «Historial» activo en el menú.
 - [x] Migración `create-training-logs` (reversible; el `down` se niega a borrar si hay sesiones).
-      **Creada pero NO aplicada** en `dogapp_dev` ni en `dogapp_test` (pendiente de autorización
-      expresa). Los tests de integración (`trainingLogs.int.test.ts`) están escritos y **sin ejecutar**:
-      `npm run test:int` aplicaría la migración a `dogapp_test` al arrancar.
+      Aplicada en `dogapp_dev` y en `dogapp_test`. Los tests de integración
+      (`trainingLogs.int.test.ts`) se ejecutaron contra `dogapp_test` y pasan en la última ejecución
+      comunicada.
 - [x] Sesiones de más de 30 días: se puede editar la puntuación y las observaciones sin cambiar la
       fecha; si la fecha cambia, debe estar entre hoy y hace 30 días (decidido tras la revisión funcional).
 - [ ] Los filtros del historial y las páginas cargadas no se conservan en la URL (al volver desde una
@@ -332,6 +333,67 @@ que la Fase 4 registre sesiones por mascota y ejercicio.
 - Un ejercicio o nivel con sesiones no se puede eliminar.
 
 _La semana de lunes a domingo en `Europe/Madrid` se calculará en la Fase 5, con los mismos criterios._
+
+### Planificación diaria por turnos (ampliación de la Fase 4)
+
+**Objetivo**: que cada mascota tenga un plan de entrenamiento por turno y se pueda puntuar cada ejercicio
+de forma independiente en cada turno del día.
+
+**Decisiones [DECIDIDO]**
+
+1. **Turnos**: `casa` (contexto doméstico, sin hora), `manana`, `tarde` y `noche`, siempre en ese orden.
+   Los cuatro están activos por defecto en las mascotas nuevas y se pueden activar y desactivar.
+2. **Plan**: cada turno tiene una lista ordenada y reordenable de, como máximo, **30 ejercicios**. Un
+   mismo ejercicio puede estar en varios turnos de una mascota, pero solo una vez en cada uno.
+3. **Conservación**: desactivar un turno no borra su lista ni su historial; quitar un ejercicio del plan
+   no borra sus registros.
+4. **Una puntuación por mascota, ejercicio, fecha y turno.** Volver a puntuar actualiza el registro
+   existente (operación idempotente, sin duplicados en solicitudes concurrentes). Sin registro no hay
+   puntuación: nunca se crean ceros ni registros automáticos al cargar una pantalla.
+5. **Nivel**: se elige con un selector y se sugiere el último nivel usado para ese ejercicio por esa
+   mascota.
+6. **Reglas de «Entrenar»**: no se admiten puntuaciones nuevas en un turno desactivado ni de un ejercicio
+   que no esté en el plan de ese turno. Las puntuaciones históricas de ejercicios retirados del plan se
+   pueden editar desde Historial.
+7. **Registros con turno**: solo se pueden modificar el nivel (del mismo ejercicio), la puntuación y las
+   observaciones; mascota, fecha, turno y ejercicio son inmutables.
+8. **Registros sin turno**: los anteriores a los turnos y los creados con «Registrar sesión» tienen
+   `shift = NULL` («Sin turno»); no se les asigna ningún turno y mantienen sus reglas de edición.
+9. **Interfaz**: el Historial tendrá filtro por turno y etiqueta de turno en cada registro, y el menú una
+   entrada «Entrenar».
+10. **Errores**: HTTP 409 con `SHIFT_DISABLED`, `EXERCISE_NOT_IN_PLAN` y `PLAN_LIMIT_REACHED`. No se añade
+    el evento de seguridad `plan_limit_reached`.
+
+**Avance** (detalle técnico en `docs/architecture.md`, «Planificación diaria por turnos»)
+
+Hecho:
+
+- [x] Contratos compartidos (`shared/src/trainingShifts.ts` y `trainingPlan.ts`): turnos, reemplazo del
+      plan, plan de una mascota, vista diaria y petición de puntuación, y los códigos de error anteriores.
+      Con tests unitarios. El turno ya se usa en los registros de entrenamiento y en su filtro de
+      consulta; los contratos específicos del plan, la vista diaria y la puntuación (`trainingPlan.ts`)
+      y los tres códigos 409 **aún no están conectados a ninguna ruta ni pantalla**.
+- [x] Migración `add-training-shifts` y su test estático. Validada con un ensayo transaccional (con
+      `ROLLBACK`) y aplicada en `dogapp_test`; **no aplicada en `dogapp_dev`**.
+- [x] Adaptación de los registros existentes (`training_logs`): las respuestas incluyen `shift`,
+      `exercise_id` se deriva del nivel en el SQL, `GET /api/training-logs` admite el filtro `shift`
+      (solo API, sin control visual) y la edición de registros con turno respeta la regla 7. Con tests
+      unitarios y de integración, que pasan en `dogapp_test` en la última ejecución comunicada.
+
+Pendiente (no implementado):
+
+- [ ] Crear los cuatro turnos activos al dar de alta una mascota.
+- [ ] Repositorios y rutas del backend: `GET` y `PUT /api/pets/:petId/plan`, vista diaria
+      (`GET /api/pets/:petId/day`) y puntuación idempotente de un ejercicio en un turno.
+- [ ] Interfaz: editor del plan, pantalla «Entrenar» (menú y ficha de mascota), filtro y etiqueta de turno
+      en Historial.
+- [ ] Textos de borrado: el de una mascota debe mencionar también su plan, y el de un ejercicio que sale de
+      los planes.
+- [ ] Aplicar `add-training-shifts` en `dogapp_dev` (con autorización expresa y cuando el código esté
+      listo). Hasta entonces, la API de registros y el historial fallan contra `dogapp_dev`, porque el
+      código ya consulta `exercise_id` y `shift`.
+- [ ] **[PROPUESTA]** Filtrar solo los registros «Sin turno» (hoy solo se ven al listar sin filtro de
+      turno). No es un requisito acordado ni una funcionalidad comprometida.
 
 ---
 

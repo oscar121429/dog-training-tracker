@@ -1,6 +1,6 @@
 # Dog Training App
 
-Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). La Fase 4 requiere aplicar la migración `create-training-logs` (ver «Migraciones»). Quedan el panel de progreso (Fase 5) y la preparación para producción (Fase 6).
+Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). Está preparada la base de la **planificación diaria por turnos** (contratos compartidos y migración `add-training-shifts`, aplicada en `dogapp_test` pero **no** en `dogapp_dev`); todavía no existen sus repositorios, rutas ni interfaz (ver «Migraciones» y `docs/roadmap.md`). Quedan el panel de progreso (Fase 5) y la preparación para producción (Fase 6).
 
 ## Requisitos
 
@@ -91,6 +91,12 @@ Después crea `.env.test` en la raíz (ignorado por Git) con
 `npm run test:int`. Las guardas rechazan cualquier base que no acabe en `_test` o que coincida con
 `DATABASE_URL`. `npm run migrate:up:test` aplica las migraciones solo en esa base.
 
+Ten en cuenta que `npm run test:int` aplica antes las migraciones pendientes en `dogapp_test`
+(`globalSetup`) y, entre pruebas, **vacía todas sus tablas** salvo `pgmigrations` (también el catálogo
+de ejercicios sembrado por la migración). Algunas pruebas revierten y vuelven a aplicar migraciones, de
+modo que los identificadores y fechas de `pgmigrations` cambian entre ejecuciones. Nunca se ejecuta
+contra `dogapp_dev`.
+
 ## Correo de verificación
 
 El registro crea la cuenta **sin verificar** y envía un correo con un enlace
@@ -120,23 +126,34 @@ Migraciones actuales:
   se niega a eliminar las tablas si contienen filas.
 - `1793124816616_add-email-verification`: `users.email_verified_at` y la tabla
   `email_verification_tokens` (solo se guarda el hash del token). Su `down` se niega a revertir si hay
-  tokens o usuarios verificados. Hay que aplicarla (con tu autorización) en `dogapp_dev` antes de usar
-  la API contra esa base; las cuentas que existieran quedan sin verificar.
+  tokens o usuarios verificados. Aplicada en `dogapp_dev` y en `dogapp_test`; las cuentas que
+  existieran al aplicarla quedaron sin verificar.
 - `1793300000000_create-pets`: tabla `pets` de la Fase 2 (propietario, datos de la mascota y
-  restricciones). Su `down` se niega a revertir si hay mascotas. Hay que aplicarla (con tu
-  autorización) en `dogapp_dev` para usar «Mis mascotas», y en `dogapp_test` para ejecutar los tests de
-  integración de mascotas.
+  restricciones). Su `down` se niega a revertir si hay mascotas. Aplicada en `dogapp_dev` y en
+  `dogapp_test`.
 - `1793400000000_create-exercises`: tablas `exercises` y `exercise_levels` de la Fase 3 y el catálogo
   inicial de 15 ejercicios predefinidos (3 niveles cada uno). Su `down` se niega a revertir si hay
-  ejercicios personalizados. Hay que aplicarla (con tu autorización) en `dogapp_dev` para usar
-  «Ejercicios», y en `dogapp_test` para los tests de integración del catálogo.
-- `1793500000000_create-training-logs`: **PENDIENTE DE APLICAR** en `dogapp_dev` y en `dogapp_test`.
-  Añade `UNIQUE (id, user_id)` a `pets` (aditivo) y crea la tabla `training_logs` (sesiones de
+  ejercicios personalizados. Aplicada en `dogapp_dev` y en `dogapp_test`.
+- `1793500000000_create-training-logs`: aplicada en `dogapp_dev` y en `dogapp_test`. Añade
+  `UNIQUE (id, user_id)` a `pets` (aditivo) y crea la tabla `training_logs` (sesiones de
   entrenamiento) con FK compuesta `(pet_id, user_id)` hacia `pets` (borrado en cascada), FK `level_id`
   hacia `exercise_levels` sin cascada, `CHECK` de puntuación 0–4 y observaciones ≤1.000, e índices de
-  historial. Su `down` se niega a revertir si hay sesiones. Hasta aplicarla, la API de sesiones y la
-  edición o el borrado de ejercicios fallan (consultan `training_logs`), y `npm run test:int`
-  la aplicaría automáticamente a `dogapp_test` (`globalSetup`).
+  historial. Su `down` se niega a revertir si hay sesiones.
+- `1793600000000_add-training-shifts`: **aplicada en `dogapp_test` y NO aplicada en `dogapp_dev`.**
+  Base de la planificación diaria por turnos (`casa`, `manana`, `tarde`, `noche`):
+  - Crea `pet_training_shifts` (un turno por mascota con su estado activo o no; las mascotas existentes
+    reciben los cuatro turnos activos) y `pet_plan_items` (la lista ordenada de ejercicios de cada turno,
+    con un máximo de 30 por turno reforzado en la base de datos, y un mismo ejercicio no puede repetirse
+    en un turno pero sí estar en varios).
+  - Amplía `training_logs`: nueva columna `exercise_id` (rellenada y obligatoria; la FK de `level_id`
+    pasa a ser compuesta `(level_id, exercise_id)`) y columna `shift`, **nulable**: los registros
+    existentes conservan sus datos con `shift = NULL` («sin turno»). Un índice único parcial permite una
+    sola puntuación por mascota, ejercicio, fecha y turno cuando hay turno.
+  - Su `down` se niega a revertir si hay elementos de plan, turnos desactivados o registros con turno.
+  - **El código actual ya la necesita:** la API de registros (`/api/training-logs`) y las secciones de
+    historial consultan `training_logs.exercise_id` y `shift`, así que fallarán contra `dogapp_dev`
+    mientras no se aplique. No arranques la aplicación contra `dogapp_dev` para probar los registros
+    hasta migrarla (con autorización).
 
   Procedimiento (solo con autorización expresa y confirmando la base de destino): primero en
   `dogapp_test` con `npm run migrate:up:test` y después `npm run test:int`; revisar; y solo entonces

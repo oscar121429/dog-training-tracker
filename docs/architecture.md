@@ -326,30 +326,41 @@ modo existiera, nunca se resuelve.
 
 ## Registros de entrenamiento (Fase 4)
 
-Implementado en el código; **la migración `1793500000000_create-training-logs` está creada pero NO
-aplicada** en ninguna base (ver `README.md`, «Migraciones»).
+Implementado en el código. La migración `1793500000000_create-training-logs` está aplicada en
+`dogapp_dev` y en `dogapp_test`. La adaptación posterior de `training_logs` a los turnos (columnas
+`exercise_id` y `shift`) depende de la migración `1793600000000_add-training-shifts`, que está aplicada
+en `dogapp_test` pero **no en `dogapp_dev`** (ver «Planificación diaria por turnos» y `README.md`,
+«Migraciones»).
 
 ### Modelo de datos
 
-- `training_logs`: `id uuid` (PK), `user_id` → `users` (CASCADE), `pet_id`, `level_id` →
-  `exercise_levels`, `trained_on date`, `score smallint` (CHECK 0–4), `notes` (CHECK ≤1.000
+- `training_logs`: `id uuid` (PK), `user_id` → `users` (CASCADE), `pet_id`, `exercise_id`, `level_id`,
+  `shift` (nulable; ver más abajo), `trained_on date`, `score smallint` (CHECK 0–4), `notes` (CHECK ≤1.000
   caracteres), `created_at` y `updated_at` (este lo mantiene la aplicación, sin trigger).
-- El **ejercicio no se guarda**: se deriva del nivel (`exercise_levels.exercise_id`), así no puede
-  haber combinaciones ejercicio/nivel incoherentes. El cliente nunca envía un `exerciseId`.
+- `exercise_id` se **deriva siempre del nivel** (`exercise_levels.exercise_id`) dentro de la propia
+  sentencia SQL y se guarda; la FK compuesta `(level_id, exercise_id)` impide combinaciones
+  ejercicio/nivel incoherentes. El cliente nunca envía un `exerciseId`. (Antes de la migración de turnos
+  el ejercicio no se guardaba y se obtenía por `level_id`.)
 - **Mascota y usuario**: `pets` recibe `UNIQUE (id, user_id)` (aditivo; las FK existentes siguen
   apuntando a `pets.id`) y `training_logs` referencia `(pet_id, user_id)` → `pets (id, user_id)` con
   `ON DELETE CASCADE`. La base de datos impide asociar una sesión a la mascota de otra persona, y la
   FK compuesta usa las dos columnas, así que una combinación de claves incorrecta no puede borrar ni
   alterar sesiones ajenas.
-- **Nivel**: FK simple `level_id` → `exercise_levels (id)` con `ON DELETE NO ACTION` (sin cascada).
-  Se eligió `NO ACTION` y no `RESTRICT` porque al eliminar una cuenta PostgreSQL borra en cascada sus
-  sesiones, mascotas y ejercicios en la misma sentencia y `NO ACTION` comprueba al final de ella.
+- **Nivel**: FK compuesta `(level_id, exercise_id)` → `exercise_levels (id, exercise_id)` con
+  `ON DELETE NO ACTION` (sin cascada); sustituye a la FK simple de `level_id` de la migración original,
+  con el mismo comportamiento de bloqueo. Se eligió `NO ACTION` y no `RESTRICT` porque al eliminar una
+  cuenta PostgreSQL borra en cascada sus sesiones, mascotas y ejercicios en la misma sentencia y
+  `NO ACTION` comprueba al final de ella.
 - La base de datos **no** comprueba que el nivel sea accesible para el usuario (predefinido o de un
   ejercicio propio) ni el intervalo de fechas (depende del reloj): lo hace el repositorio.
-- **Sin restricción de unicidad por día**: se permiten varias sesiones de la misma mascota, ejercicio y
-  nivel el mismo día.
+- **Sin turno, sin restricción de unicidad por día**: se permiten varias sesiones sin turno (`shift` nulo)
+  de la misma mascota, ejercicio y nivel el mismo día. Las sesiones **con turno** tienen una sola
+  puntuación por mascota, ejercicio, fecha y turno (índice único parcial; ver «Planificación diaria por
+  turnos»).
 - Índices: historial por usuario `(user_id, trained_on DESC, created_at DESC, id DESC)`, por mascota
-  `(pet_id, user_id, trained_on DESC)` y por nivel `(level_id)`.
+  `(pet_id, user_id, trained_on DESC)` y por nivel `(level_id)`; y, desde la migración de turnos, el
+  índice único parcial de las sesiones con turno, uno por `(pet_id, trained_on, shift)` y otro por
+  `(pet_id, exercise_id, trained_on DESC, created_at DESC)` para el último nivel utilizado.
 
 ### Reglas
 
@@ -379,9 +390,16 @@ aplicada** en ninguna base (ver `README.md`, «Migraciones»).
   `withValidatedBody` (esquema estricto sin `userId` ni `exerciseId`), con `Origin` exacto global y
   `Cache-Control: no-store`. El usuario sale siempre de `getAuthContext(res).user.id`.
 - Crear: un único `INSERT ... SELECT` que solo escribe si la mascota es del usuario y el nivel
-  pertenece a un ejercicio predefinido o propio. Editar: `UPDATE ... WHERE id AND user_id AND EXISTS
-(mascota del usuario) AND EXISTS (nivel accesible)`. Listar, consultar y eliminar filtran por
-  `user_id`.
+  pertenece a un ejercicio predefinido o propio; toma `exercise_id` del nivel, no informa `shift` (la
+  sesión queda sin turno) y no admite `shift` ni `exerciseId` en el cuerpo. Editar: un único
+  `UPDATE ... FROM` que exige sesión y usuario, mascota del usuario y nivel accesible, y que mantiene
+  `exercise_id` igual al del nivel. Listar, consultar y eliminar filtran por `user_id`.
+- **Sesiones con turno** (`shift` no nulo): solo se pueden cambiar el nivel (del **mismo** ejercicio), la
+  puntuación y las observaciones. Mascota, fecha, turno y ejercicio son inmutables: la ruta responde
+  `400 VALIDATION_ERROR` con el campo afectado (`petId`, `trainedOn` o `levelId`; un nivel inexistente o
+  privado ajeno es `404`), el cuerpo no puede traer `shift` ni `exerciseId`, y el `UPDATE` repite la
+  regla de forma atómica (el turno nunca figura en el `SET`). Las sesiones sin turno conservan las
+  reglas anteriores, incluida la edición de la fecha dentro del intervalo.
 - Una sesión, mascota, nivel o ejercicio inexistente o ajeno responde el mismo `404 NOT_FOUND` con el
   mismo cuerpo. Filtrar el listado por una mascota o un ejercicio no accesibles también es 404.
 
@@ -396,9 +414,12 @@ aplicada** en ninguna base (ver `README.md`, «Migraciones»).
 | `DELETE /api/training-logs/:id` | 204; 404                                                                    |
 
 Cuerpo de alta y edición: `{ petId, levelId, trainedOn, score, notes? }`. Respuesta: `{ id, petId,
-petName, exerciseId, exerciseName, levelId, difficulty, trainedOn, score, notes, createdAt, updatedAt }`
-(nunca el propietario). Filtros de `GET`: `petId`, `exerciseId`, `from`, `to` (inclusivos, solo de
-formato: el historial puede ser más antiguo que 30 días), `limit` (1–50, por defecto 20) y `cursor`.
+petName, exerciseId, exerciseName, levelId, difficulty, shift, trainedOn, score, notes, createdAt,
+updatedAt }` (nunca el propietario; `shift` es `casa`, `manana`, `tarde`, `noche` o `null` para las
+sesiones sin turno). Filtros de `GET`: `petId`, `exerciseId`, `shift` (solo ese turno; sin él se listan
+también las sesiones sin turno; no hay forma de filtrar solo las «sin turno»), `from`, `to` (inclusivos,
+solo de formato: el historial puede ser más antiguo que 30 días), `limit` (1–50, por defecto 20) y
+`cursor`. El filtro por turno es solo de la API: la interfaz todavía no lo ofrece.
 
 **Paginación por cursor** (keyset) con el orden estable `trained_on DESC, created_at DESC, id DESC`: el
 cursor es opaco (JSON en base64url, validado con Zod; uno manipulado da 400) y lleva `created_at` con
@@ -432,9 +453,97 @@ no cambia.
 ### Pruebas
 
 Unitarias (`npm test`): esquemas y fechas (`shared`), rutas con repositorio simulado, SQL del
-repositorio con base simulada, cursor, migración (lectura del SQL) y pantallas. De integración
-(`trainingLogs.int.test.ts`, aislamiento, FK, cascadas, paginación, `EXERCISE_IN_USE`): escritas pero
-**sin ejecutar** hasta aplicar la migración en `dogapp_test`.
+repositorio con base simulada, cursor, migraciones (lectura del SQL) y pantallas. De integración
+(`trainingLogs.int.test.ts`: aislamiento, FK, cascadas, paginación, `EXERCISE_IN_USE`, registros con y
+sin turno): se ejecutan contra `dogapp_test` con `npm run test:int` y pasan en la última ejecución
+comunicada. Ten en cuenta que `test:int` aplica las migraciones pendientes y vacía las tablas de
+`dogapp_test` (ver `README.md`); nunca se ejecuta contra `dogapp_dev`.
+
+## Planificación diaria por turnos
+
+**Estado: parcialmente implementada. Existen los contratos compartidos y la migración (aplicada en
+`dogapp_test`, no en `dogapp_dev`), y los registros de entrenamiento ya están adaptados al esquema.
+Todavía NO existen los repositorios, las rutas ni la interfaz de planificación, ni la inicialización de
+turnos al crear una mascota.**
+
+### Modelo de datos (migración `1793600000000_add-training-shifts`)
+
+- **Turnos**: `casa` (contexto doméstico, sin hora), `manana`, `tarde` y `noche`, siempre en ese orden.
+  Se restringen con `CHECK` en las tres tablas que los usan.
+- `pet_training_shifts`: un turno por mascota. PK `(pet_id, shift)`, columna `enabled` (booleano
+  obligatorio, `true` por defecto) y `updated_at`. FK compuesta `(pet_id, user_id)` →
+  `pets (id, user_id)` con `ON DELETE CASCADE` (la propiedad de la mascota la garantiza la base de
+  datos). La migración crea los cuatro turnos
+  activos para las mascotas que ya existían; para las nuevas se hará en el alta (pendiente).
+- `pet_plan_items`: la lista ordenada de ejercicios de cada turno (`id`, `user_id`, `pet_id`, `shift`,
+  `exercise_id`, `position`, `created_at`). `UNIQUE (pet_id, shift, exercise_id)`: un ejercicio una sola
+  vez por turno, pero sí en varios turnos de la misma mascota. **Máximo de 30 por turno reforzado en la
+  base de datos**: `CHECK (position BETWEEN 0 AND 29)` y `UNIQUE (pet_id, shift, position)` **diferible**
+  (`DEFERRABLE INITIALLY DEFERRED`), de modo que se puede reordenar dentro de una transacción; al ser
+  diferible no puede ser árbitro de `ON CONFLICT`, que usará `(pet_id, shift, exercise_id)`. FK compuesta a
+  `pets` y FK a `exercises` en cascada. La base de datos no puede comprobar que el ejercicio sea
+  accesible para el usuario (predefinido o propio): lo hará el repositorio, como en el resto de la API.
+- **Sin relación entre el plan y `training_logs`**: quitar un ejercicio del plan, desactivar un turno o
+  eliminar un ejercicio que solo está en planes no toca el historial. Un ejercicio con registros sigue sin
+  poder eliminarse (`EXERCISE_IN_USE`).
+- `training_logs`: nueva columna `exercise_id` (rellenada desde `exercise_levels` y obligatoria), FK
+  compuesta `(level_id, exercise_id)` y columna `shift` **nulable**. Los registros existentes conservan
+  todos sus datos con `shift = NULL` («sin turno»); a ninguno se le asigna un turno.
+- **Índice único parcial** `(pet_id, exercise_id, trained_on, shift) WHERE shift IS NOT NULL`: una sola
+  puntuación por mascota, ejercicio, fecha y turno, y el mismo ejercicio puede puntuarse en varios turnos
+  del mismo día. No afecta a los registros sin turno. Permitirá un `INSERT … ON CONFLICT … DO UPDATE`
+  idempotente (comprobado en el ensayo de la migración).
+- **`down` protegido**: bloquea las tablas y se niega a revertir si hay elementos de plan, turnos
+  desactivados o registros con turno; los registros sin turno se conservan íntegros. No usa `CASCADE`.
+
+### Despliegue y estado de las bases de datos
+
+- `dogapp_test`: migración aplicada. Se validó antes con un ensayo transaccional (con `ROLLBACK`) con datos
+  de prueba y después se aplicó con el ejecutor del proyecto.
+- `dogapp_dev`: **no aplicada.** El código actual ya necesita la migración (el repositorio de registros
+  consulta `exercise_id` y `shift`), de modo que la API de registros y las secciones de historial fallan
+  contra `dogapp_dev` hasta que se aplique. Debe aplicarse solo con autorización expresa y cuando el
+  código de la planificación esté listo.
+- Tras la migración, `training_logs.exercise_id` es obligatorio: el código anterior a la adaptación no
+  puede insertar registros.
+
+### Contratos compartidos (implementado)
+
+`shared/src/trainingShifts.ts` (turnos, etiquetas y esquema) y `shared/src/trainingPlan.ts`:
+
+- Reemplazo del plan: `{ shifts: [{ shift, enabled, exerciseIds }] }`. Exige los cuatro turnos una vez,
+  como máximo 30 ejercicios por turno y ninguno repetido en un turno; se devuelve siempre en el orden de
+  presentación. Objeto estricto (sin `userId`).
+- Plan de una mascota (`{ plan: { shifts } }`), vista diaria (`{ day }`, con los cuatro turnos, el
+  registro de cada ejercicio o `null` si está sin puntuar y los registros sin turno aparte), y petición
+  de puntuación (`{ levelId, score, notes? }`; mascota, fecha, turno y ejercicio van en la ruta).
+- Registros: `trainingLogSchema` incluye `shift` (turno o `null`); `shiftTrainingLogSchema` (turno
+  obligatorio) y `legacyTrainingLogSchema` (siempre `null`) lo especializan.
+- Códigos de error 409: `SHIFT_DISABLED`, `EXERCISE_NOT_IN_PLAN` y `PLAN_LIMIT_REACHED`. No hay evento de
+  seguridad `plan_limit_reached`.
+- El turno ya se usa en los registros de entrenamiento y en su filtro de consulta (`trainingLogs.ts`).
+  Los contratos específicos del plan, la vista diaria y la puntuación (`trainingPlan.ts`) y los tres
+  códigos 409 **aún no están conectados a ninguna ruta ni pantalla** de planificación diaria.
+
+### Ya adaptado: registros de entrenamiento
+
+Descrito en «Registros de entrenamiento»: las respuestas incluyen `shift`, `exercise_id` se deriva del
+nivel, `GET /api/training-logs` admite el filtro `shift` y la edición de registros con turno solo permite
+nivel (del mismo ejercicio), puntuación y observaciones.
+
+### Pendiente (no implementado)
+
+- Crear los cuatro turnos activos al dar de alta una mascota.
+- Repositorios y rutas: `GET` y `PUT /api/pets/:petId/plan` (reemplazo transaccional, con la fila de la
+  mascota bloqueada, validación de acceso a cada ejercicio y límite de 30), vista diaria
+  `GET /api/pets/:petId/day?date=` (solo lectura: no crea registros) y
+  `PUT /api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId` (puntuación idempotente; rechaza
+  turnos desactivados y ejercicios fuera del plan; el último nivel utilizado por la mascota como
+  sugerencia).
+- Interfaz: editor del plan, pantalla «Entrenar» (menú y ficha de mascota), y etiqueta y filtro de turno
+  en Historial.
+- Ajustar los textos de borrado de mascota (también se elimina su plan) y de ejercicio (sale de los
+  planes).
 
 ## Pendiente para fases posteriores
 
