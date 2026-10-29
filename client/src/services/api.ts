@@ -15,6 +15,8 @@ export type ApiOutcome<T> =
   | { kind: 'validation'; fieldErrors: FieldErrors }
   // Se alcanzó el límite de elementos por usuario (409).
   | { kind: 'limit' }
+  // Conflicto de integridad (409) propio del recurso, p. ej. un ejercicio con sesiones registradas.
+  | { kind: 'conflict' }
   | { kind: 'error' };
 
 const readJson = async (response: Response): Promise<unknown> => {
@@ -43,8 +45,10 @@ export const apiCall = async <T>(
   options: {
     csrfToken?: string;
     body?: unknown;
-    // Código de error 409 que significa "límite alcanzado" en este recurso.
-    limitCode: string;
+    // Código de error 409 que significa "límite alcanzado" en este recurso (si lo tiene).
+    limitCode?: string | undefined;
+    // Código de error 409 que significa "conflicto de integridad" en este recurso (si lo tiene).
+    conflictCode?: string | undefined;
     parse: (body: unknown) => T | undefined;
   },
 ): Promise<ApiOutcome<T>> => {
@@ -71,7 +75,10 @@ export const apiCall = async <T>(
     if (response.status === 400 && code === API_ERROR_CODES.validationError) {
       return { kind: 'validation', fieldErrors: fieldErrorsOf(body) };
     }
-    if (response.status === 409 && code === options.limitCode) return { kind: 'limit' };
+    if (response.status === 409 && code !== undefined) {
+      if (code === options.limitCode) return { kind: 'limit' };
+      if (code === options.conflictCode) return { kind: 'conflict' };
+    }
     return { kind: 'error' };
   } catch {
     return { kind: 'error' };

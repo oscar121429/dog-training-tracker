@@ -21,10 +21,10 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-const PENDING = ['Historial', 'Estadísticas'];
+const PENDING = ['Estadísticas'];
 
 describe('Dashboard', () => {
-  it('muestra la navegación: Inicio, Mis mascotas y Ejercicios son enlaces; el resto figura como pendiente', async () => {
+  it('muestra la navegación: Inicio, Mis mascotas, Ejercicios e Historial son enlaces; el resto figura como pendiente', async () => {
     renderApp('/app');
     const nav = await screen.findByRole('navigation', { name: 'Navegación de la aplicación' });
 
@@ -36,6 +36,9 @@ describe('Dashboard', () => {
     );
     expect(within(nav).getByRole('link', { name: 'Ejercicios' }).getAttribute('href')).toBe(
       '/app/ejercicios',
+    );
+    expect(within(nav).getByRole('link', { name: 'Historial' }).getAttribute('href')).toBe(
+      '/app/historial',
     );
     for (const label of PENDING) {
       expect(within(nav).queryByRole('link', { name: label })).toBeNull();
@@ -58,16 +61,20 @@ describe('Dashboard', () => {
     expect(screen.getAllByLabelText('Sin datos')).toHaveLength(2);
   });
 
-  it('el acceso a añadir mascota es real; registrar sesión y perfil siguen deshabilitados', async () => {
+  it('los accesos a añadir mascota y registrar sesión son reales; el perfil sigue deshabilitado', async () => {
     renderApp('/app');
     await screen.findByText(PRIVATE_TEXT);
 
     expect(screen.getByRole('link', { name: /Añadir una mascota/ }).getAttribute('href')).toBe(
       '/app/mascotas/nueva',
     );
-    for (const name of [/Registrar una sesión/, /Mi perfil/]) {
-      expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
-    }
+    expect(screen.getByRole('link', { name: /Registrar una sesión/ }).getAttribute('href')).toBe(
+      '/app/historial/nueva',
+    );
+    expect(screen.queryByRole('button', { name: /Registrar una sesión/ })).toBeNull();
+    expect((screen.getByRole('button', { name: /Mi perfil/ }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 
   it('muestra saludo, fecha y el usuario autenticado en la cabecera', async () => {

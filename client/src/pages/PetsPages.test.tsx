@@ -3,12 +3,15 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as authService from '../services/auth';
 import * as petsService from '../services/pets';
+import * as trainingLogsService from '../services/trainingLogs';
 import { PET, SESSION, deferred, renderApp } from '../testing/helpers';
 
 vi.mock('../services/auth');
 vi.mock('../services/pets');
+vi.mock('../services/trainingLogs');
 const auth = vi.mocked(authService);
 const pets = vi.mocked(petsService);
+const trainingLogs = vi.mocked(trainingLogsService);
 
 const OTHER = { ...PET, id: '6e2a4c1f-3d1b-4b54-9e68-1b7a4a2e0c22', name: 'Bruno', breed: null };
 const DETAIL = `/app/mascotas/${PET.id}`;
@@ -17,6 +20,10 @@ beforeEach(() => {
   auth.fetchSession.mockResolvedValue({ kind: 'authenticated', session: SESSION });
   pets.listPets.mockResolvedValue({ kind: 'ok', data: [] });
   pets.getPet.mockResolvedValue({ kind: 'ok', data: PET });
+  trainingLogs.listTrainingLogs.mockResolvedValue({
+    kind: 'ok',
+    data: { trainingLogs: [], nextCursor: null },
+  });
 });
 
 afterEach(() => {
@@ -245,6 +252,8 @@ describe('eliminar mascota', () => {
   it('pide confirmación y cancelar no elimina nada', async () => {
     const dialog = await openConfirmation();
     expect(within(dialog).getByText('¿Eliminar a Luna?')).toBeTruthy();
+    // El aviso indica expresamente que también se elimina el historial de entrenamientos.
+    expect(within(dialog).getByText(/también todo su historial de entrenamientos/)).toBeTruthy();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
     expect(screen.queryByRole('alertdialog')).toBeNull();

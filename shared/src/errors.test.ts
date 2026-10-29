@@ -60,6 +60,10 @@ describe('API_ERROR_CODES', () => {
       invalidVerificationToken: 'INVALID_VERIFICATION_TOKEN',
       petLimitReached: 'PET_LIMIT_REACHED',
       exerciseLimitReached: 'EXERCISE_LIMIT_REACHED',
+      exerciseInUse: 'EXERCISE_IN_USE',
+      shiftDisabled: 'SHIFT_DISABLED',
+      exerciseNotInPlan: 'EXERCISE_NOT_IN_PLAN',
+      planLimitReached: 'PLAN_LIMIT_REACHED',
     });
   });
 });

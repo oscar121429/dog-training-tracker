@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import type { AuthService } from '../auth/authService.js';
 import { generateCsrfToken, generateSessionId } from '../auth/sessionTokens.js';
-import type { ExerciseRepository } from '../exercises/exerciseRepository.js';
+import { ExerciseInUseError, type ExerciseRepository } from '../exercises/exerciseRepository.js';
 import { createSecurityLogger } from '../logging/securityLog.js';
 import { TEST_APP_ORIGIN, testAppDeps } from '../testing/testApp.js';
 
@@ -282,6 +282,28 @@ describe('/api/exercises: escritura', () => {
     const del = await authedSend(app, 'delete', `/api/exercises/${EXERCISE_ID}`);
     expect(del.status).toBe(404);
     expect(del.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('DELETE de un ejercicio con sesiones responde 409 EXERCISE_IN_USE sin detalles internos', async () => {
+    const { app, exerciseRepository } = setup();
+    exerciseRepository.delete.mockRejectedValue(new ExerciseInUseError('delete'));
+    const response = await authedSend(app, 'delete', `/api/exercises/${EXERCISE_ID}`);
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({
+      error: {
+        code: 'EXERCISE_IN_USE',
+        message: expect.stringContaining('No se puede eliminar el ejercicio'),
+      },
+    });
+  });
+
+  it('PUT que quita un nivel con sesiones responde 409 EXERCISE_IN_USE', async () => {
+    const { app, exerciseRepository } = setup();
+    exerciseRepository.update.mockRejectedValue(new ExerciseInUseError('remove_level'));
+    const response = await authedSend(app, 'put', `/api/exercises/${EXERCISE_ID}`, BODY);
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('EXERCISE_IN_USE');
+    expect(response.body.error.message).toMatch(/quitar un nivel/);
   });
 
   it('DELETE responde 204 sin cuerpo y elimina con el usuario de la sesión', async () => {

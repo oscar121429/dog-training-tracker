@@ -4,6 +4,7 @@ import type { Pet } from '@dog-training/shared';
 import { useAuth } from '../auth/AuthContext';
 import { useRemote } from '../auth/useRemote';
 import { Icon } from '../components/icons';
+import { TrainingHistory } from '../components/TrainingHistory';
 import { Alert, Card, buttonClass, secondaryButtonClass } from '../components/ui';
 import { formatBirthDate, formatSex, formatWeight } from '../lib/petFormat';
 import { deletePet, getPet } from '../services/pets';
@@ -62,7 +63,8 @@ const DeletePanel = ({ pet }: { pet: Pet }) => {
         ¿Eliminar a {pet.name}?
       </h2>
       <p id="delete-description" className="mt-1 text-sm text-red-900">
-        Se borrarán sus datos de forma permanente. Esta acción no se puede deshacer.
+        Se borrarán sus datos de forma permanente y también todo su historial de entrenamientos.
+        Esta acción no se puede deshacer.
       </p>
       {deleteState === 'error' && (
         <div className="mt-3">
@@ -159,6 +161,25 @@ export const PetDetailPage = () => {
               </div>
             </dl>
           </Card>
+
+          <section aria-labelledby="pet-history-title" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id="pet-history-title" className="text-lg font-semibold">
+                Historial de entrenamientos
+              </h2>
+              <Link
+                to={`/app/historial/nueva?mascota=${encodeURIComponent(state.data.id)}`}
+                className={buttonClass}
+              >
+                Registrar sesión
+              </Link>
+            </div>
+            <TrainingHistory
+              petId={state.data.id}
+              returnTo={`/app/mascotas/${state.data.id}`}
+              emptyText={`Todavía no has registrado ninguna sesión de ${state.data.name}.`}
+            />
+          </section>
 
           <DeletePanel pet={state.data} />
         </>

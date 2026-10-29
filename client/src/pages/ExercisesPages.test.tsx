@@ -6,14 +6,24 @@ import type { ApiOutcome } from '../services/api';
 import * as authService from '../services/auth';
 import * as exercisesService from '../services/exercises';
 import * as petsService from '../services/pets';
-import { CUSTOM_EXERCISE, GLOBAL_EXERCISE, SESSION, deferred, renderApp } from '../testing/helpers';
+import * as trainingLogsService from '../services/trainingLogs';
+import {
+  CUSTOM_EXERCISE,
+  GLOBAL_EXERCISE,
+  LOG,
+  SESSION,
+  deferred,
+  renderApp,
+} from '../testing/helpers';
 
 vi.mock('../services/auth');
 vi.mock('../services/pets');
 vi.mock('../services/exercises');
+vi.mock('../services/trainingLogs');
 const auth = vi.mocked(authService);
 const pets = vi.mocked(petsService);
 const exercises = vi.mocked(exercisesService);
+const trainingLogs = vi.mocked(trainingLogsService);
 
 const OTHER_GLOBAL = {
   ...GLOBAL_EXERCISE,
@@ -29,6 +39,10 @@ const CUSTOM_PATH = `/app/ejercicios/${CUSTOM_EXERCISE.id}`;
 beforeEach(() => {
   auth.fetchSession.mockResolvedValue({ kind: 'authenticated', session: SESSION });
   pets.listPets.mockResolvedValue({ kind: 'ok', data: [] });
+  trainingLogs.listTrainingLogs.mockResolvedValue({
+    kind: 'ok',
+    data: { trainingLogs: [], nextCursor: null },
+  });
   exercises.listExercises.mockResolvedValue({ kind: 'ok', data: CATALOG });
   exercises.getExercise.mockImplementation(async (id) => {
     const found = CATALOG.find((exercise) => exercise.id === id);
@@ -188,6 +202,33 @@ describe('eliminar un ejercicio personalizado', () => {
 
     expect((await screen.findByRole('alert')).textContent).toMatch(/No hemos podido eliminar/);
     expect(screen.getByRole('heading', { name: 'Giro propio' })).toBeTruthy();
+  });
+
+  it('si tiene sesiones registradas (409) lo explica sin decir que ha fallado el servidor', async () => {
+    exercises.deleteExercise.mockResolvedValue({ kind: 'conflict' });
+    const dialog = await openConfirmation();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sí, eliminar' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/tiene sesiones de entrenamiento registradas/);
+    expect(alert.textContent).not.toMatch(/No hemos podido/);
+    expect(screen.getByRole('heading', { name: 'Giro propio' })).toBeTruthy();
+  });
+});
+
+describe('historial en la ficha del ejercicio', () => {
+  it('lista las sesiones del ejercicio y permite registrar una con el ejercicio preseleccionado', async () => {
+    trainingLogs.listTrainingLogs.mockResolvedValue({
+      kind: 'ok',
+      data: { trainingLogs: [LOG], nextCursor: null },
+    });
+    renderApp(GLOBAL_PATH);
+    const list = await screen.findByRole('list', { name: 'Lista de sesiones' });
+    expect(within(list).getByText('Luna · Nivel fácil')).toBeTruthy();
+    expect(trainingLogs.listTrainingLogs).toHaveBeenCalledWith({ exerciseId: GLOBAL_EXERCISE.id });
+    expect(screen.getByRole('link', { name: 'Registrar sesión' }).getAttribute('href')).toBe(
+      `/app/historial/nueva?ejercicio=${GLOBAL_EXERCISE.id}`,
+    );
   });
 });
 

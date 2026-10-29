@@ -47,6 +47,12 @@ const useSubmitResult = () => {
           message:
             'Has alcanzado el número máximo de ejercicios personalizados. Elimina alguno para crear otro.',
         };
+      case 'conflict':
+        return {
+          ok: false,
+          message:
+            'No se puede quitar un nivel que tiene sesiones de entrenamiento registradas. Mantén ese nivel en el ejercicio.',
+        };
       case 'not_found':
         return { ok: false, message: 'Este ejercicio ya no existe o no se puede editar.' };
       case 'unauthenticated':

@@ -1,4 +1,4 @@
-import type { Exercise, Pet } from '@dog-training/shared';
+import type { Exercise, Pet, TrainingLog } from '@dog-training/shared';
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '../App';
@@ -9,9 +9,10 @@ import { App } from '../App';
 export const USER = { id: '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10', email: 'ana@example.com' };
 export const SESSION = { user: USER, csrfToken: 'csrf-token-de-prueba' };
 
-export const renderApp = (path: string) =>
+// `entry` puede ser una ruta o { pathname, state } (estado de navegación, p. ej. el origen de una sesión).
+export const renderApp = (entry: string | { pathname: string; state?: unknown }) =>
   render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter initialEntries={[entry]}>
       <App />
     </MemoryRouter>,
   );
@@ -59,6 +60,23 @@ export const GLOBAL_EXERCISE: Exercise = {
     level('8a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b12', 'intermedio'),
     level('8a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b13', 'avanzado'),
   ],
+  createdAt: '2026-10-28T10:00:00.000Z',
+  updatedAt: '2026-10-28T10:00:00.000Z',
+};
+
+// Sesión de entrenamiento de ejemplo (datos ficticios): Luna, Sentado, nivel fácil.
+export const LOG: TrainingLog = {
+  id: '9c1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b01',
+  petId: PET.id,
+  petName: 'Luna',
+  exerciseId: '7a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b01',
+  exerciseName: 'Sentado',
+  levelId: '8a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b11',
+  difficulty: 'facil',
+  shift: null,
+  trainedOn: '2026-10-28',
+  score: 4,
+  notes: 'Muy bien en casa',
   createdAt: '2026-10-28T10:00:00.000Z',
   updatedAt: '2026-10-28T10:00:00.000Z',
 };

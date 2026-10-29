@@ -1,6 +1,6 @@
 # Dog Training App
 
-Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: **Fase 0** (cimientos). Solo existe `GET /api/health`.
+Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). La Fase 4 requiere aplicar la migración `create-training-logs` (ver «Migraciones»). Quedan el panel de progreso (Fase 5) y la preparación para producción (Fase 6).
 
 ## Requisitos
 
@@ -130,6 +130,18 @@ Migraciones actuales:
   inicial de 15 ejercicios predefinidos (3 niveles cada uno). Su `down` se niega a revertir si hay
   ejercicios personalizados. Hay que aplicarla (con tu autorización) en `dogapp_dev` para usar
   «Ejercicios», y en `dogapp_test` para los tests de integración del catálogo.
+- `1793500000000_create-training-logs`: **PENDIENTE DE APLICAR** en `dogapp_dev` y en `dogapp_test`.
+  Añade `UNIQUE (id, user_id)` a `pets` (aditivo) y crea la tabla `training_logs` (sesiones de
+  entrenamiento) con FK compuesta `(pet_id, user_id)` hacia `pets` (borrado en cascada), FK `level_id`
+  hacia `exercise_levels` sin cascada, `CHECK` de puntuación 0–4 y observaciones ≤1.000, e índices de
+  historial. Su `down` se niega a revertir si hay sesiones. Hasta aplicarla, la API de sesiones y la
+  edición o el borrado de ejercicios fallan (consultan `training_logs`), y `npm run test:int`
+  la aplicaría automáticamente a `dogapp_test` (`globalSetup`).
+
+  Procedimiento (solo con autorización expresa y confirmando la base de destino): primero en
+  `dogapp_test` con `npm run migrate:up:test` y después `npm run test:int`; revisar; y solo entonces
+  `npm run migrate:up` en `dogapp_dev`. Para volver atrás en pruebas: `npm run migrate:down:test`
+  (revierte solo la última).
 
 ## Seguridad
 

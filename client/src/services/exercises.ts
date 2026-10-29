@@ -15,7 +15,12 @@ const call = <T>(
   path: string,
   options: { csrfToken?: string; body?: unknown; parse: (body: unknown) => T | undefined },
 ): Promise<ApiOutcome<T>> =>
-  apiCall(method, path, { ...options, limitCode: API_ERROR_CODES.exerciseLimitReached });
+  apiCall(method, path, {
+    ...options,
+    limitCode: API_ERROR_CODES.exerciseLimitReached,
+    // Ejercicio o nivel con sesiones de entrenamiento: no se puede eliminar ni quitar.
+    conflictCode: API_ERROR_CODES.exerciseInUse,
+  });
 
 const parseExercise = (body: unknown): Exercise | undefined => {
   const parsed = exerciseResponseSchema.safeParse(body);

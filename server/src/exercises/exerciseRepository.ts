@@ -19,15 +19,36 @@ import { withTransaction, type Queryable } from '../db/transaction.js';
 export type CreateExerciseResult =
   { created: true; exercise: Exercise } | { created: false; reason: 'limit' };
 
+// Se intenta eliminar un ejercicio, o quitar un nivel al editarlo, y hay sesiones de entrenamiento
+// que lo usan. Nunca se borran ni se archivan sesiones para resolverlo: la operación se rechaza.
+export class ExerciseInUseError extends Error {
+  constructor(readonly reason: 'delete' | 'remove_level') {
+    super('El ejercicio o alguno de sus niveles tiene sesiones de entrenamiento registradas');
+    this.name = 'ExerciseInUseError';
+  }
+}
+
+const FOREIGN_KEY_VIOLATION = '23503';
+
+// Última barrera: training_logs.level_id referencia exercise_levels sin cascada, así que PostgreSQL
+// rechaza cualquier borrado de un nivel con sesiones aunque la comprobación previa no lo viera
+// (p. ej. una sesión creada justo en ese instante).
+const isForeignKeyViolation = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  (error as { code?: unknown }).code === FOREIGN_KEY_VIOLATION;
+
 export interface ExerciseRepository {
   // Predefinidos (por categoría y posición) y después los propios (por nombre).
   list(userId: string): Promise<Exercise[]>;
   get(userId: string, exerciseId: string): Promise<Exercise | null>;
   create(userId: string, data: ExerciseData): Promise<CreateExerciseResult>;
   // Reemplaza los datos y los niveles de un ejercicio PROPIO. Los niveles se identifican por su
-  // dificultad: los existentes conservan su id (las sesiones de la Fase 4 se asociarán a él).
+  // dificultad: los existentes conservan su id (las sesiones se asocian a él). Lanza
+  // ExerciseInUseError, sin cambiar nada, si el cuerpo omite un nivel que tiene sesiones.
   update(userId: string, exerciseId: string, data: ExerciseData): Promise<Exercise | null>;
-  // true si había un ejercicio PROPIO con ese id y se eliminó (sus niveles, en cascada).
+  // true si había un ejercicio PROPIO con ese id y se eliminó (sus niveles, en cascada). Lanza
+  // ExerciseInUseError si algún nivel tiene sesiones.
   delete(userId: string, exerciseId: string): Promise<boolean>;
 }
 
@@ -151,28 +172,58 @@ export const createExerciseRepository = (pool: pg.Pool): ExerciseRepository => (
 
   update: (userId, exerciseId, data) =>
     withTransaction(pool, async (client) => {
-      // Solo un ejercicio PROPIO: los predefinidos (user_id NULL) y los ajenos no coinciden.
-      const updated = await client.query(
+      // Solo un ejercicio PROPIO: los predefinidos (user_id NULL) y los ajenos no coinciden. La fila
+      // queda bloqueada hasta el final de la transacción.
+      const owned = await client.query(
+        'SELECT 1 FROM exercises WHERE id = $2 AND user_id = $1 FOR UPDATE',
+        [userId, exerciseId],
+      );
+      if (owned.rowCount !== 1) return null;
+
+      // Antes de escribir nada: los niveles que el cuerpo omite se eliminarían, y no pueden tener
+      // sesiones. Se rechaza toda la edición (la transacción se deshace al lanzar el error).
+      const difficulties = data.levels.map((level) => level.difficulty);
+      const inUse = await client.query(
+        `SELECT 1 FROM exercise_levels l
+         WHERE l.exercise_id = $1 AND l.difficulty <> ALL($2::text[])
+           AND EXISTS (SELECT 1 FROM training_logs t WHERE t.level_id = l.id)
+         LIMIT 1`,
+        [exerciseId, difficulties],
+      );
+      if ((inUse.rowCount ?? 0) > 0) throw new ExerciseInUseError('remove_level');
+
+      await client.query(
         `UPDATE exercises
          SET category = $3, name = $4, description = $5, updated_at = now()
          WHERE id = $2 AND user_id = $1`,
         [userId, exerciseId, data.category, data.name, data.description],
       );
-      if (updated.rowCount !== 1) return null;
-
+      // Los niveles que siguen presentes se actualizan en su sitio (conservan su id).
       for (const level of data.levels) await insertLevel(client, exerciseId, level);
-      await client.query(
-        `DELETE FROM exercise_levels WHERE exercise_id = $1 AND difficulty <> ALL($2::text[])`,
-        [exerciseId, data.levels.map((level) => level.difficulty)],
-      );
+      try {
+        await client.query(
+          `DELETE FROM exercise_levels WHERE exercise_id = $1 AND difficulty <> ALL($2::text[])`,
+          [exerciseId, difficulties],
+        );
+      } catch (error) {
+        if (isForeignKeyViolation(error)) throw new ExerciseInUseError('remove_level');
+        throw error;
+      }
       return fetchVisible(client, userId, exerciseId);
     }),
 
   async delete(userId, exerciseId) {
-    const result = await pool.query('DELETE FROM exercises WHERE id = $2 AND user_id = $1', [
-      userId,
-      exerciseId,
-    ]);
-    return (result.rowCount ?? 0) > 0;
+    // Una sola sentencia atómica: si algún nivel tiene sesiones, PostgreSQL rechaza el borrado en
+    // cascada (FK sin cascada desde training_logs) y no se elimina nada.
+    try {
+      const result = await pool.query('DELETE FROM exercises WHERE id = $2 AND user_id = $1', [
+        userId,
+        exerciseId,
+      ]);
+      return (result.rowCount ?? 0) > 0;
+    } catch (error) {
+      if (isForeignKeyViolation(error)) throw new ExerciseInUseError('delete');
+      throw error;
+    }
   },
 });

@@ -7,12 +7,15 @@ import { DashboardPage } from './pages/DashboardPage';
 import { ExerciseDetailPage } from './pages/ExerciseDetailPage';
 import { ExerciseFormPage } from './pages/ExerciseFormPage';
 import { ExercisesPage } from './pages/ExercisesPage';
+import { HistoryPage } from './pages/HistoryPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { PetDetailPage } from './pages/PetDetailPage';
 import { PetFormPage } from './pages/PetFormPage';
 import { PetsPage } from './pages/PetsPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { TrainingLogDetailPage } from './pages/TrainingLogDetailPage';
+import { TrainingLogFormPage } from './pages/TrainingLogFormPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
 
 export const App = () => (
@@ -42,6 +45,10 @@ export const App = () => (
         <Route path="/app/ejercicios/nuevo" element={<ExerciseFormPage />} />
         <Route path="/app/ejercicios/:exerciseId" element={<ExerciseDetailPage />} />
         <Route path="/app/ejercicios/:exerciseId/editar" element={<ExerciseFormPage />} />
+        <Route path="/app/historial" element={<HistoryPage />} />
+        <Route path="/app/historial/nueva" element={<TrainingLogFormPage />} />
+        <Route path="/app/historial/:logId" element={<TrainingLogDetailPage />} />
+        <Route path="/app/historial/:logId/editar" element={<TrainingLogFormPage />} />
         <Route path="/app/*" element={<Navigate to="/app" replace />} />
       </Route>
     </Routes>

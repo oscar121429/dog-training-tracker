@@ -16,6 +16,13 @@ export const API_ERROR_CODES = {
   invalidVerificationToken: 'INVALID_VERIFICATION_TOKEN',
   petLimitReached: 'PET_LIMIT_REACHED',
   exerciseLimitReached: 'EXERCISE_LIMIT_REACHED',
+  // Ejercicio o nivel con sesiones de entrenamiento registradas: no se puede eliminar ni quitar.
+  exerciseInUse: 'EXERCISE_IN_USE',
+  // Planificación por turnos: puntuar en un turno desactivado, puntuar un ejercicio que no está en el
+  // plan de ese turno y superar el máximo de ejercicios por turno (todos con HTTP 409).
+  shiftDisabled: 'SHIFT_DISABLED',
+  exerciseNotInPlan: 'EXERCISE_NOT_IN_PLAN',
+  planLimitReached: 'PLAN_LIMIT_REACHED',
 } as const;
 
 // Detalle de un error de validación: la ruta del campo ("email", "password"; vacía si afecta al

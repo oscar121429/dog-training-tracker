@@ -3,3 +3,7 @@ export * from './auth.js';
 export * from './errors.js';
 export * from './pets.js';
 export * from './exercises.js';
+export * from './trainingDates.js';
+export * from './trainingShifts.js';
+export * from './trainingLogs.js';
+export * from './trainingPlan.js';

@@ -4,11 +4,12 @@ import type { Exercise } from '@dog-training/shared';
 import { useAuth } from '../auth/AuthContext';
 import { useRemote } from '../auth/useRemote';
 import { CategoryBadge, ScopeBadge } from '../components/ExerciseBadges';
+import { TrainingHistory } from '../components/TrainingHistory';
 import { Alert, Card, buttonClass, secondaryButtonClass } from '../components/ui';
 import { DIFFICULTY_LABELS } from '../lib/exerciseFormat';
 import { deleteExercise, getExercise } from '../services/exercises';
 
-type DeleteState = 'idle' | 'confirming' | 'deleting' | 'error';
+type DeleteState = 'idle' | 'confirming' | 'deleting' | 'error' | 'in_use';
 
 // Eliminación de un ejercicio PERSONALIZADO, con confirmación. Los predefinidos no la muestran.
 const DeletePanel = ({ exercise }: { exercise: Exercise }) => {
@@ -24,6 +25,8 @@ const DeletePanel = ({ exercise }: { exercise: Exercise }) => {
       navigate('/app/ejercicios', { replace: true });
     } else if (outcome.kind === 'unauthenticated') {
       refresh();
+    } else if (outcome.kind === 'conflict') {
+      setDeleteState('in_use');
     } else {
       setDeleteState('error');
     }
@@ -58,6 +61,14 @@ const DeletePanel = ({ exercise }: { exercise: Exercise }) => {
       {deleteState === 'error' && (
         <div className="mt-3">
           <Alert tone="error">No hemos podido eliminar el ejercicio. Inténtalo de nuevo.</Alert>
+        </div>
+      )}
+      {deleteState === 'in_use' && (
+        <div className="mt-3">
+          <Alert tone="error">
+            No se puede eliminar este ejercicio porque tiene sesiones de entrenamiento registradas.
+            Elimina antes esas sesiones desde el historial.
+          </Alert>
         </div>
       )}
       <div className="mt-4 flex flex-col-reverse gap-3 sm:flex-row">
@@ -187,6 +198,25 @@ export const ExerciseDetailPage = () => {
               </section>
             ))}
           </div>
+
+          <section aria-labelledby="exercise-history-title" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id="exercise-history-title" className="text-lg font-semibold">
+                Historial de entrenamientos
+              </h2>
+              <Link
+                to={`/app/historial/nueva?ejercicio=${encodeURIComponent(state.data.id)}`}
+                className={buttonClass}
+              >
+                Registrar sesión
+              </Link>
+            </div>
+            <TrainingHistory
+              exerciseId={state.data.id}
+              returnTo={`/app/ejercicios/${state.data.id}`}
+              emptyText="Todavía no has registrado ninguna sesión de este ejercicio."
+            />
+          </section>
 
           {state.data.scope === 'custom' && <DeletePanel exercise={state.data} />}
         </>

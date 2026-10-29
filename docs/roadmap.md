@@ -16,8 +16,8 @@ canino (mascotas, ejercicios y registros diarios de progreso).
 | 0    | Cimientos                         | Completada y validada (falta prueba de BD caída) |
 | 1    | Autenticación y base multiusuario | En curso (esquemas Zod y migración de tablas)    |
 | 2    | Perfil y gestión de mascotas      | En curso (CRUD implementado y migrado)           |
-| 3    | Catálogo de ejercicios            | Implementada; migración pendiente de aplicar     |
-| 4    | Registros de entrenamiento        | No iniciada; hay decisiones pendientes           |
+| 3    | Catálogo de ejercicios            | Implementada                                     |
+| 4    | Registros de entrenamiento        | Implementada; migración pendiente de aplicar     |
 | 5    | Panel de progreso                 | No iniciada; hay decisiones pendientes           |
 | 6    | Preparación para producción       | No iniciada                                      |
 
@@ -194,8 +194,8 @@ administrativos y bloqueo de cuenta.
    (real, ≥ 1990-01-01 y no futura), peso en kg (> 0 y ≤ 150, hasta dos decimales), sexo (`macho` o
    `hembra`) y observaciones (≤2000). Todo opcional salvo el nombre. Sin fotografía (fase posterior).
 2. **Eliminación definitiva con confirmación** (borrado físico, `DELETE`). Sustituye a la idea
-   inicial de archivar; si más adelante los registros de entrenamiento (Fase 4) deben conservar el
-   historial, habrá que revisar esta decisión (hoy no hay registros asociados).
+   inicial de archivar. Se mantiene en la Fase 4: al eliminar una mascota también se elimina su
+   historial de entrenamientos (cascada), y la interfaz lo avisa antes de confirmar.
 3. **Límite de 50 mascotas por usuario** (409 `PET_LIMIT_REACHED`).
 4. **Aislamiento**: el propietario sale siempre de la sesión; toda consulta filtra por `user_id` y una
    mascota ajena responde igual que una inexistente (404). `ON DELETE CASCADE` desde `users`.
@@ -246,8 +246,8 @@ que la Fase 4 registre sesiones por mascota y ejercicio.
 5. **Catálogo inicial**: 15 ejercicios (3 por categoría) con sus 3 niveles, cargados por la propia
    migración de forma idempotente. Es una propuesta inicial, no un catálogo cerrado. Refuerzo
    positivo y progresión gradual; los de soledad avisan de que se avanza solo con el perro relajado.
-6. **Eliminación de personalizados**: definitiva y con confirmación. Hasta la Fase 4 no hay registros
-   asociados.
+6. **Eliminación de personalizados**: definitiva y con confirmación, salvo que algún nivel tenga
+   sesiones de entrenamiento (Fase 4): entonces se rechaza con 409 `EXERCISE_IN_USE`.
 7. **Límite de 100 ejercicios personalizados por usuario** (409 `EXERCISE_LIMIT_REACHED`).
 
 **Avance**
@@ -260,12 +260,14 @@ que la Fase 4 registre sesiones por mascota y ejercicio.
       personalizados). **No aplicada en `dogapp_dev` ni en `dogapp_test`** (pendiente de autorización).
       Los tests de integración (`exercises.int.test.ts`) no se han podido ejecutar hasta aplicarla en
       `dogapp_test` con `npm run migrate:up:test`. Nota: `npm run test:int` aplica las migraciones
-      pendientes en `dogapp_test` al arrancar.
+      pendientes en `dogapp_test` al arrancar. _Actualización:_ la persona responsable del proyecto
+      indica que está aplicada en `dogapp_dev` y `dogapp_test` (no verificado en la sesión de la
+      Fase 4).
 - [x] Interfaz: «Ejercicios» activo en el menú; listado con catálogo predefinido y ejercicios propios
       diferenciados, búsqueda por nombre y filtros por categoría y dificultad; ficha con los niveles;
       alta, edición y eliminación con confirmación de ejercicios personalizados.
-- [ ] Archivar en lugar de eliminar ejercicios con sesiones asociadas: **[PENDIENTE]**, a decidir en la
-      Fase 4 (impedir la eliminación o archivar).
+- [x] Ejercicios con sesiones asociadas: decidido en la Fase 4, **se impide** la eliminación del
+      ejercicio y quitar un nivel con sesiones (409 `EXERCISE_IN_USE`); no se archiva.
 - [ ] Revisión del contenido del catálogo inicial por una persona especialista en adiestramiento
       (el texto es una propuesta).
 - [ ] Búsqueda y filtros en el servidor (hoy se filtran en el cliente; el catálogo es pequeño).
@@ -282,29 +284,54 @@ que la Fase 4 registre sesiones por mascota y ejercicio.
 
 **Objetivo**: registro diario del progreso por ejercicio.
 
-**Alcance acordado**
+**Decisiones [DECIDIDO] (acordadas en la especificación de la Fase 4)**
 
-- Puntuación de 0 a 4 por ejercicio.
-- Como máximo una puntuación por ejercicio y día (según el modelo funcional que se defina).
-- Semana de lunes a domingo y zona horaria `Europe/Madrid`.
-- Validación de fechas, duplicados y pertenencia de los datos.
+1. **Sesión**: usuario, mascota, **nivel** de un ejercicio (el ejercicio se deriva del nivel), fecha,
+   puntuación entera de 0 a 4 y observaciones opcionales (≤1.000 caracteres). Sin duración ni
+   repeticiones.
+2. **Escala**: 0 no lo consigue, incluso con ayuda; 1 necesita mucha ayuda; 2 necesita ayuda parcial;
+   3 casi siempre lo consigue, con algunos fallos; 4 cumple el criterio de éxito del nivel. La ausencia
+   de sesión **no** es un 0 (no se generan sesiones ni ceros automáticos).
+3. **Sesiones repetidas**: se permiten varias por mascota, ejercicio, nivel y día. **Sin restricción de
+   unicidad.** (Sustituye a la idea inicial de «una puntuación por ejercicio y día».)
+4. **Fechas**: de hace 30 días a hoy, ambos incluidos, sin futuras, en `Europe/Madrid`; columna `date`
+   (no `timestamp` UTC). Se valida igual al crear y al editar.
+5. **Editar y eliminar** sesiones: permitido, con confirmación al eliminar.
+6. **Borrados**: eliminar una mascota elimina su historial (cascada, con aviso expreso); no se puede
+   eliminar un ejercicio personalizado ni quitar un nivel con sesiones (409 `EXERCISE_IN_USE`).
+7. **Aislamiento**: `user_id` en cada sesión, FK compuesta `(pet_id, user_id)` hacia `pets` y 404
+   uniforme para lo ajeno o inexistente.
 
-**Decisiones pendientes [PENDIENTE]**
+**Avance** (detalle técnico en `docs/architecture.md`, «Registros de entrenamiento»)
 
-- Significado de cada nivel 0–4 (escala descriptiva).
-- La unicidad es por mascota, ejercicio y día (a confirmar).
-- Si se pueden registrar fechas pasadas (¿hasta cuándo?) o futuras.
-- Si se puede editar o borrar un registro y cómo se resuelve un duplicado (rechazar o actualizar).
-- Notas, duración u otros campos opcionales por registro.
-- Cómo se almacena el día: columna `date` calculada en `Europe/Madrid`, no `timestamp` UTC.
-  Hay que probar los cambios de hora (marzo y octubre).
+- [x] Esquemas Zod y lógica de fechas de Madrid compartidos (`shared/src/trainingLogs.ts`,
+      `trainingDates.ts`), repositorio, API `/api/training-logs` (alta, listado paginado por cursor con
+      filtros, detalle, edición y borrado) y cambios de integridad en la edición y el borrado de
+      ejercicios. Con tests unitarios.
+- [x] Interfaz: `/app/historial` (filtros y paginación), formulario de alta y edición con la escala
+      descrita, ficha de la sesión, y el historial en la ficha de cada mascota y de cada ejercicio.
+      «Historial» activo en el menú.
+- [x] Migración `create-training-logs` (reversible; el `down` se niega a borrar si hay sesiones).
+      **Creada pero NO aplicada** en `dogapp_dev` ni en `dogapp_test` (pendiente de autorización
+      expresa). Los tests de integración (`trainingLogs.int.test.ts`) están escritos y **sin ejecutar**:
+      `npm run test:int` aplicaría la migración a `dogapp_test` al arrancar.
+- [x] Sesiones de más de 30 días: se puede editar la puntuación y las observaciones sin cambiar la
+      fecha; si la fecha cambia, debe estar entre hoy y hace 30 días (decidido tras la revisión funcional).
+- [ ] Los filtros del historial y las páginas cargadas no se conservan en la URL (al volver desde una
+      sesión se parte de cero); «Ver» y «Editar» desde la ficha de una mascota o ejercicio sí vuelven a ella.
+- [ ] Al eliminar una sesión desde el listado se recarga desde la primera página (se pierden las páginas
+      ya cargadas con «Cargar más»).
 
 **Criterios de aceptación**
 
 - Puntuación fuera de 0–4 o no entera se rechaza.
-- Un segundo registro del mismo ejercicio y día no crea un duplicado.
-- Un usuario no puede registrar sobre mascotas o ejercicios de otro.
-- La semana se calcula de lunes a domingo en `Europe/Madrid`, incluidos días de cambio de hora y fin de año.
+- Varias sesiones del mismo ejercicio y día son válidas y no se fusionan.
+- Un usuario no puede registrar sobre mascotas, ejercicios privados o niveles de otro, ni consultar,
+  editar o eliminar sesiones ajenas.
+- Fechas fuera de «hace 30 días – hoy» se rechazan, incluidos los días de cambio de hora y fin de año.
+- Un ejercicio o nivel con sesiones no se puede eliminar.
+
+_La semana de lunes a domingo en `Europe/Madrid` se calculará en la Fase 5, con los mismos criterios._
 
 ---
 

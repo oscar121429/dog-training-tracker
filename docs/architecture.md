@@ -91,8 +91,9 @@ Sin Express, cookies ni CSRF HTTP; la capa HTTP llegará en etapas posteriores.
 ## Autenticación: capa HTTP (Fase 1, Etapas 3 y 4)
 
 Implementado: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session`,
-`POST /api/auth/logout`, `POST /api/auth/verify-email` y `POST /api/auth/verification/resend`. Todavía
-no hay rutas de negocio privadas; la interfaz se limita a la página `/verify-email`.
+`POST /api/auth/logout`, `POST /api/auth/verify-email` y `POST /api/auth/verification/resend`. Las rutas
+de negocio privadas (`/api/pets`, `/api/exercises` y `/api/training-logs`) se describen en los apartados
+siguientes y al final de este documento («Registros de entrenamiento»).
 
 - **Orden de middleware** en `createApp` (de fuera hacia dentro): `trust proxy` → Helmet →
   `Cache-Control: no-store` en `/api/auth` → comprobación de `Origin` en `/api` → límites por IP de
@@ -322,6 +323,118 @@ modo existiera, nunca se resuelve.
   es posible responder siempre igual y avisar por correo a las cuentas existentes; requiere una plantilla
   de "ya tienes una cuenta" y es una decisión pendiente de aprobación.
 - Recuperación de contraseña.
+
+## Registros de entrenamiento (Fase 4)
+
+Implementado en el código; **la migración `1793500000000_create-training-logs` está creada pero NO
+aplicada** en ninguna base (ver `README.md`, «Migraciones»).
+
+### Modelo de datos
+
+- `training_logs`: `id uuid` (PK), `user_id` → `users` (CASCADE), `pet_id`, `level_id` →
+  `exercise_levels`, `trained_on date`, `score smallint` (CHECK 0–4), `notes` (CHECK ≤1.000
+  caracteres), `created_at` y `updated_at` (este lo mantiene la aplicación, sin trigger).
+- El **ejercicio no se guarda**: se deriva del nivel (`exercise_levels.exercise_id`), así no puede
+  haber combinaciones ejercicio/nivel incoherentes. El cliente nunca envía un `exerciseId`.
+- **Mascota y usuario**: `pets` recibe `UNIQUE (id, user_id)` (aditivo; las FK existentes siguen
+  apuntando a `pets.id`) y `training_logs` referencia `(pet_id, user_id)` → `pets (id, user_id)` con
+  `ON DELETE CASCADE`. La base de datos impide asociar una sesión a la mascota de otra persona, y la
+  FK compuesta usa las dos columnas, así que una combinación de claves incorrecta no puede borrar ni
+  alterar sesiones ajenas.
+- **Nivel**: FK simple `level_id` → `exercise_levels (id)` con `ON DELETE NO ACTION` (sin cascada).
+  Se eligió `NO ACTION` y no `RESTRICT` porque al eliminar una cuenta PostgreSQL borra en cascada sus
+  sesiones, mascotas y ejercicios en la misma sentencia y `NO ACTION` comprueba al final de ella.
+- La base de datos **no** comprueba que el nivel sea accesible para el usuario (predefinido o de un
+  ejercicio propio) ni el intervalo de fechas (depende del reloj): lo hace el repositorio.
+- **Sin restricción de unicidad por día**: se permiten varias sesiones de la misma mascota, ejercicio y
+  nivel el mismo día.
+- Índices: historial por usuario `(user_id, trained_on DESC, created_at DESC, id DESC)`, por mascota
+  `(pet_id, user_id, trained_on DESC)` y por nivel `(level_id)`.
+
+### Reglas
+
+- **Puntuación** (entero 0–4): 0 no lo consigue, incluso con ayuda; 1 necesita mucha ayuda; 2 necesita
+  ayuda parcial; 3 casi siempre lo consigue, con algunos fallos; 4 cumple el criterio de éxito del
+  nivel. La interfaz muestra las descripciones. **La ausencia de sesión no equivale a 0**: no se
+  generan sesiones ni ceros para los días sin entrenamiento, y el formulario no preselecciona ninguna
+  puntuación.
+- **Fechas**: día de calendario `YYYY-MM-DD` en `Europe/Madrid`, de hace 30 días a hoy, ambos
+  incluidos; sin futuras. Se valida en el servidor al crear **y al editar** (`trainedOn` de
+  `trainingLogInputSchema`). La lógica está en `shared/src/trainingDates.ts`
+  (`calendarDateInMadrid`, `trainingDateRange`, aritmética de calendario sin conversión a UTC), probada
+  con los cambios de hora de marzo y octubre.
+- **Edición de sesiones antiguas**: el alta exige el intervalo (`trainingLogInputSchema`). En `PUT` el
+  esquema (`trainingLogEditSchema`) solo valida el formato de la fecha, y la ruta lee la fecha guardada
+  de la base de datos: si la enviada es **igual**, se acepta aunque tenga más de 30 días (se pueden
+  corregir puntuación y observaciones sin falsear el día); si **cambia**, debe estar entre hoy y hace 30
+  días (`trainingDateIssue`), con 400 `VALIDATION_ERROR` en `trainedOn` si no. Además el `UPDATE` repite
+  la regla de forma atómica (`trained_on = $fecha OR $fecha BETWEEN min AND max`), así que una escritura
+  concurrente no puede saltarse el intervalo.
+- **Observaciones**: opcionales, hasta 1.000 caracteres; no se escriben nunca en los registros de
+  seguridad.
+
+### Autorización y aislamiento
+
+- Toda ruta pasa por `requireAuth`; las que cambian estado, además por `requireCsrf`, `requireJson` y
+  `withValidatedBody` (esquema estricto sin `userId` ni `exerciseId`), con `Origin` exacto global y
+  `Cache-Control: no-store`. El usuario sale siempre de `getAuthContext(res).user.id`.
+- Crear: un único `INSERT ... SELECT` que solo escribe si la mascota es del usuario y el nivel
+  pertenece a un ejercicio predefinido o propio. Editar: `UPDATE ... WHERE id AND user_id AND EXISTS
+(mascota del usuario) AND EXISTS (nivel accesible)`. Listar, consultar y eliminar filtran por
+  `user_id`.
+- Una sesión, mascota, nivel o ejercicio inexistente o ajeno responde el mismo `404 NOT_FOUND` con el
+  mismo cuerpo. Filtrar el listado por una mascota o un ejercicio no accesibles también es 404.
+
+### API (`/api/training-logs`)
+
+| Método y ruta                   | Resultado                                                                   |
+| ------------------------------- | --------------------------------------------------------------------------- |
+| `POST /api/training-logs`       | 201 `{ trainingLog }`; 400 validación; 404 mascota o nivel no accesibles    |
+| `GET /api/training-logs`        | 200 `{ trainingLogs, nextCursor }`; 400 parámetros; 404 filtro no accesible |
+| `GET /api/training-logs/:id`    | 200 `{ trainingLog }`; 404                                                  |
+| `PUT /api/training-logs/:id`    | 200 `{ trainingLog }`; 400; 404 (sesión, mascota o nivel no accesibles)     |
+| `DELETE /api/training-logs/:id` | 204; 404                                                                    |
+
+Cuerpo de alta y edición: `{ petId, levelId, trainedOn, score, notes? }`. Respuesta: `{ id, petId,
+petName, exerciseId, exerciseName, levelId, difficulty, trainedOn, score, notes, createdAt, updatedAt }`
+(nunca el propietario). Filtros de `GET`: `petId`, `exerciseId`, `from`, `to` (inclusivos, solo de
+formato: el historial puede ser más antiguo que 30 días), `limit` (1–50, por defecto 20) y `cursor`.
+
+**Paginación por cursor** (keyset) con el orden estable `trained_on DESC, created_at DESC, id DESC`: el
+cursor es opaco (JSON en base64url, validado con Zod; uno manipulado da 400) y lleva `created_at` con
+microsegundos, porque un `Date` de JavaScript los perdería y la comparación de filas omitiría o repetiría
+resultados. Se piden `limit + 1` filas para saber si hay página siguiente.
+
+### Integridad del catálogo y de las mascotas
+
+- **Eliminar un ejercicio personalizado** con sesiones en alguno de sus niveles → `409 EXERCISE_IN_USE`
+  (la FK sin cascada rechaza el borrado en cascada de los niveles; una sola sentencia atómica). No se
+  archiva ni se borra ninguna sesión.
+- **Editar un ejercicio** (`PUT /api/exercises/:id`): los niveles presentes conservan su `id`
+  (`INSERT ... ON CONFLICT (exercise_id, difficulty) DO UPDATE`). Si el cuerpo **omite** un nivel que
+  tiene sesiones, se rechaza **toda** la edición con `409 EXERCISE_IN_USE` y no se cambia nada (la
+  comprobación va dentro de la transacción, con la fila del ejercicio bloqueada; si una sesión se crea
+  justo después, la FK es la última barrera y el error 23503 se traduce al mismo 409). Los niveles sin
+  sesiones se siguen pudiendo quitar.
+- **Eliminar una mascota**: borrado físico como antes; sus sesiones se eliminan en cascada. La interfaz
+  lo avisa expresamente antes de confirmar.
+- Los errores de SQL nunca llegan al cliente (500 genérico).
+
+### Interfaz
+
+`/app/historial` (listado paginado con «Cargar más sesiones» y filtros por mascota, ejercicio y rango de
+fechas), `/app/historial/nueva` (admite `?mascota=` y `?ejercicio=` para preseleccionar),
+`/app/historial/:logId` y `/app/historial/:logId/editar`. El historial también aparece en la ficha de
+cada mascota y de cada ejercicio (componente `TrainingHistory`). `apiCall` incorpora un resultado
+`conflict` (409 con `conflictCode`) que solo usa el catálogo de ejercicios; el significado de `limit`
+no cambia.
+
+### Pruebas
+
+Unitarias (`npm test`): esquemas y fechas (`shared`), rutas con repositorio simulado, SQL del
+repositorio con base simulada, cursor, migración (lectura del SQL) y pantallas. De integración
+(`trainingLogs.int.test.ts`, aislamiento, FK, cascadas, paginación, `EXERCISE_IN_USE`): escritas pero
+**sin ejecutar** hasta aplicar la migración en `dogapp_test`.
 
 ## Pendiente para fases posteriores
 

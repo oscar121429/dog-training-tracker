@@ -2,12 +2,12 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useRemote } from '../auth/useRemote';
 import { Icon, type IconName } from '../components/icons';
-import { PendingBadge } from '../components/ui';
 import { listPets } from '../services/pets';
 
 // Inicio de la zona privada. Solo se monta dentro de RequireAuth + AppShell, así que la sesión ya está
-// confirmada. Las mascotas son datos reales; las sesiones de entrenamiento y el progreso (Fases 3-5 del
-// roadmap) todavía no existen y se muestran como estados vacíos, sin cifras inventadas.
+// confirmada. Las mascotas son datos reales; el contador de sesiones y el progreso (métricas de la
+// Fase 5 del roadmap) todavía no existen y se muestran como estados vacíos, sin cifras inventadas.
+// Registrar una sesión ya enlaza con el historial.
 
 const SummaryCard = ({
   icon,
@@ -60,20 +60,6 @@ const EmptyState = ({
     <p className="mt-4 font-semibold">{title}</p>
     <p className="mt-1 max-w-sm text-sm text-slate-600">{children}</p>
   </div>
-);
-
-// Acción de una etapa futura: se ve pero no se puede pulsar.
-const PendingAction = ({ icon, label }: { icon: IconName; label: string }) => (
-  <button
-    type="button"
-    disabled
-    title="Disponible en la próxima etapa"
-    className="flex w-full items-center gap-3 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-left text-sm font-medium text-slate-500 disabled:cursor-not-allowed"
-  >
-    <Icon name={icon} />
-    <span className="flex-1">{label}</span>
-    <PendingBadge />
-  </button>
 );
 
 export const DashboardPage = () => {
@@ -143,7 +129,13 @@ export const DashboardPage = () => {
               <Icon name="plus" />
               <span className="flex-1">Añadir una mascota</span>
             </Link>
-            <PendingAction icon="dumbbell" label="Registrar una sesión" />
+            <Link
+              to="/app/historial/nueva"
+              className="flex w-full items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-left text-sm font-medium text-emerald-900 transition hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+            >
+              <Icon name="dumbbell" />
+              <span className="flex-1">Registrar una sesión</span>
+            </Link>
           </div>
         </section>
       </div>
