@@ -1,4 +1,5 @@
 import {
+  trainingDaySchema,
   trainingPlanSchema,
   type TrainingPlanData,
   type TrainingShift,
@@ -322,6 +323,272 @@ describe('planRepository con PostgreSQL de pruebas', () => {
         )
       ).rows.map((row) => row.position);
       expect(positions).toEqual((final ?? []).map((_, index) => index));
+    });
+  });
+
+  describe('getDay', () => {
+    const DAY = '2026-10-15';
+    const OTHER_DAY = '2026-10-14';
+
+    // Registro insertado directamente; `createdAt` fija el orden de los que ya no están en el plan.
+    const insertLog = async (
+      userId: string,
+      petId: string,
+      exercise: { exerciseId: string; levelId: string },
+      options: { shift: TrainingShift | null; date?: string; createdAt?: string; score?: number },
+    ): Promise<string> =>
+      (
+        await pool.query<{ id: string }>(
+          `INSERT INTO training_logs
+             (user_id, pet_id, exercise_id, level_id, shift, trained_on, score, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6::date, $7, COALESCE($8::timestamptz, now()))
+           RETURNING id`,
+          [
+            userId,
+            petId,
+            exercise.exerciseId,
+            exercise.levelId,
+            options.shift,
+            options.date ?? DAY,
+            options.score ?? 3,
+            options.createdAt ?? null,
+          ],
+        )
+      ).rows[0]?.id ?? '';
+
+    const entriesOf = async (userId: string, petId: string, shift: TrainingShift) => {
+      const day = await repository.getDay(userId, petId, DAY);
+      return day?.shifts.find((s) => s.shift === shift)?.entries ?? [];
+    };
+
+    it('una mascota sin plan ni registros devuelve los cuatro turnos activos y vacíos', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana); // sin filas de turnos
+
+      const day = await repository.getDay(ana, pet, DAY);
+      expect(trainingDaySchema.safeParse(day).success).toBe(true);
+      expect(day?.date).toBe(DAY);
+      expect(day?.shifts.map((s) => [s.shift, s.enabled, s.entries.length])).toEqual([
+        ['casa', true, 0],
+        ['manana', true, 0],
+        ['tarde', true, 0],
+        ['noche', true, 0],
+      ]);
+      expect(day?.legacyLogs).toEqual([]);
+    });
+
+    it('una mascota ajena o inexistente da null', async () => {
+      const ana = await createUser('ana@example.com');
+      const bea = await createUser('bea@example.com');
+      const pet = await createPet(ana);
+
+      expect(await repository.getDay(bea, pet, DAY)).toBeNull();
+      expect(await repository.getDay(ana, '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10', DAY)).toBeNull();
+    });
+
+    it('los ejercicios del plan aparecen por posición aunque no tengan registro (log null, sin ceros)', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = await createExercise(ana, 'A');
+      const b = await createExercise(ana, 'B');
+      await repository.replacePlan(ana, pet, plan({ casa: [b.exerciseId, a.exerciseId] }));
+
+      const entries = await entriesOf(ana, pet, 'casa');
+      expect(entries.map((e) => [e.exercise.id, e.planned, e.log])).toEqual([
+        [b.exerciseId, true, null],
+        [a.exerciseId, true, null],
+      ]);
+      expect(entries.every((e) => e.suggestedLevelId === null)).toBe(true);
+      expect(entries[0]?.exercise.levels).toHaveLength(1);
+      // Consultar la vista no crea registros.
+      expect(await countRows('training_logs', pet)).toBe(0);
+    });
+
+    it('adjunta el registro del día y turno, y no los de otra fecha u otro turno', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = await createExercise(ana, 'A');
+      await repository.replacePlan(ana, pet, plan({ casa: [a.exerciseId], tarde: [a.exerciseId] }));
+      const mine = await insertLog(ana, pet, a, { shift: 'casa', score: 4 });
+      await insertLog(ana, pet, a, { shift: 'casa', date: OTHER_DAY });
+
+      const casa = await entriesOf(ana, pet, 'casa');
+      expect(casa).toHaveLength(1);
+      expect(casa[0]?.log).toMatchObject({ id: mine, shift: 'casa', score: 4, trainedOn: DAY });
+      // El mismo ejercicio en otro turno, sin registro en ese turno: sin puntuar.
+      expect((await entriesOf(ana, pet, 'tarde'))[0]?.log).toBeNull();
+    });
+
+    it('sugiere el último nivel usado por la mascota con el ejercicio, de cualquier fecha o turno', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = await createExercise(ana, 'A');
+      const second =
+        (
+          await pool.query<{ id: string }>(
+            `INSERT INTO exercise_levels (exercise_id, difficulty, instructions, success_criteria)
+           VALUES ($1, 'avanzado', 'Instrucciones', 'Criterio') RETURNING id`,
+            [a.exerciseId],
+          )
+        ).rows[0]?.id ?? '';
+      await repository.replacePlan(ana, pet, plan({ casa: [a.exerciseId] }));
+      await insertLog(ana, pet, a, { shift: 'noche', date: '2026-10-01' });
+      await insertLog(
+        ana,
+        pet,
+        { exerciseId: a.exerciseId, levelId: second },
+        {
+          shift: null,
+          date: '2026-10-10',
+        },
+      );
+
+      const [entry] = await entriesOf(ana, pet, 'casa');
+      expect(entry?.suggestedLevelId).toBe(second);
+      expect(entry?.log).toBeNull();
+    });
+
+    it('un ejercicio que ya no está en el plan aparece después, por created_at e id, sin duplicarse', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const planned = await createExercise(ana, 'En plan');
+      const removedLate = await createExercise(ana, 'Quitado tarde');
+      const removedEarly = await createExercise(ana, 'Quitado pronto');
+      await repository.replacePlan(
+        ana,
+        pet,
+        plan({ casa: [removedLate.exerciseId, planned.exerciseId, removedEarly.exerciseId] }),
+      );
+      await insertLog(ana, pet, removedLate, { shift: 'casa', createdAt: '2026-10-15T12:00:00Z' });
+      await insertLog(ana, pet, removedEarly, { shift: 'casa', createdAt: '2026-10-15T08:00:00Z' });
+      await insertLog(ana, pet, planned, { shift: 'casa', createdAt: '2026-10-15T07:00:00Z' });
+      await repository.replacePlan(ana, pet, plan({ casa: [planned.exerciseId] }));
+
+      const entries = await entriesOf(ana, pet, 'casa');
+      expect(entries.map((e) => [e.exercise.id, e.planned])).toEqual([
+        [planned.exerciseId, true],
+        [removedEarly.exerciseId, false],
+        [removedLate.exerciseId, false],
+      ]);
+      expect(new Set(entries.map((e) => e.exercise.id)).size).toBe(entries.length);
+      expect(entries.every((e) => e.log !== null)).toBe(true);
+    });
+
+    it('con la misma hora de creación, los fuera de plan se desempatan por id', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const first = await createExercise(ana, 'Uno');
+      const second = await createExercise(ana, 'Dos');
+      const ids = await Promise.all(
+        [first, second].map((exercise) =>
+          insertLog(ana, pet, exercise, { shift: 'manana', createdAt: '2026-10-15T09:00:00Z' }),
+        ),
+      );
+
+      const entries = await entriesOf(ana, pet, 'manana');
+      expect(entries.map((e) => e.log?.id)).toEqual([...ids].sort());
+    });
+
+    it('quitar un ejercicio del plan no elimina su registro: sigue visible fuera de plan', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = await createExercise(ana, 'A');
+      await repository.replacePlan(ana, pet, plan({ noche: [a.exerciseId] }));
+      const logId = await insertLog(ana, pet, a, { shift: 'noche' });
+
+      await repository.replacePlan(ana, pet, plan());
+      const [entry] = await entriesOf(ana, pet, 'noche');
+      expect(entry).toMatchObject({ planned: false, log: { id: logId } });
+      expect(await countRows('training_logs', pet)).toBe(1);
+    });
+
+    it('un ejercicio en el plan de un turno y fuera del de otro sale una vez en cada uno', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = await createExercise(ana, 'A');
+      await repository.replacePlan(ana, pet, plan({ casa: [a.exerciseId] }));
+      await insertLog(ana, pet, a, { shift: 'casa' });
+      await insertLog(ana, pet, a, { shift: 'tarde' });
+
+      const day = await repository.getDay(ana, pet, DAY);
+      expect(day?.shifts.map((s) => s.entries.map((e) => e.planned))).toEqual([
+        [true],
+        [],
+        [false],
+        [],
+      ]);
+    });
+
+    it('un turno desactivado se devuelve con su plan y sus registros', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = await createExercise(ana, 'A');
+      await repository.replacePlan(ana, pet, plan({ tarde: [a.exerciseId] }, ['tarde']));
+      const logId = await insertLog(ana, pet, a, { shift: 'tarde' });
+
+      const day = await repository.getDay(ana, pet, DAY);
+      const tarde = day?.shifts.find((s) => s.shift === 'tarde');
+      expect(tarde?.enabled).toBe(false);
+      expect(tarde?.entries).toHaveLength(1);
+      expect(tarde?.entries[0]?.log?.id).toBe(logId);
+    });
+
+    it('los registros sin turno van solo a legacyLogs, por created_at e id, y no entran en ningún turno', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = await createExercise(ana, 'A');
+      await repository.replacePlan(ana, pet, plan({ casa: [a.exerciseId] }));
+      const late = await insertLog(ana, pet, a, { shift: null, createdAt: '2026-10-15T12:00:00Z' });
+      const early = await insertLog(ana, pet, a, {
+        shift: null,
+        createdAt: '2026-10-15T08:00:00Z',
+      });
+      await insertLog(ana, pet, a, { shift: null, date: OTHER_DAY });
+
+      const day = await repository.getDay(ana, pet, DAY);
+      expect(day?.legacyLogs.map((l) => [l.id, l.shift])).toEqual([
+        [early, null],
+        [late, null],
+      ]);
+      // El ejercicio del plan sigue sin puntuar: un registro sin turno no cuenta como puntuación.
+      expect(day?.shifts[0]?.entries[0]?.log).toBeNull();
+      expect(day?.shifts.flatMap((s) => s.entries).every((e) => e.log?.shift !== null)).toBe(true);
+    });
+
+    it('nunca mezcla datos de otra mascota ni de otra persona', async () => {
+      const ana = await createUser('ana@example.com');
+      const bea = await createUser('bea@example.com');
+      const luna = await createPet(ana, 'Luna');
+      const rocky = await createPet(ana, 'Rocky');
+      const a = await createExercise(ana, 'A');
+      const global = await createGlobalExercise('Sentado');
+      await repository.replacePlan(ana, luna, plan({ casa: [a.exerciseId] }));
+      await repository.replacePlan(ana, rocky, plan({ casa: [global] }));
+      await insertLog(ana, rocky, a, { shift: 'casa' });
+      const beaPet = await createPet(bea, 'De Bea');
+      const beasExercise = await createExercise(bea, 'De Bea');
+      await insertLog(bea, beaPet, beasExercise, { shift: 'casa' });
+      await insertLog(bea, beaPet, beasExercise, { shift: null });
+
+      const day = await repository.getDay(ana, luna, DAY);
+      expect(day?.shifts[0]?.entries.map((e) => [e.exercise.id, e.log])).toEqual([
+        [a.exerciseId, null],
+      ]);
+      expect(day?.legacyLogs).toEqual([]);
+      expect(JSON.stringify(day)).not.toContain(beaPet);
+      expect(JSON.stringify(day)).not.toContain(beasExercise.exerciseId);
+    });
+
+    it('admite cualquier fecha, también anterior a 30 días (solo consulta)', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = await createExercise(ana, 'A');
+      await repository.replacePlan(ana, pet, plan({ casa: [a.exerciseId] }));
+      const logId = await insertLog(ana, pet, a, { shift: 'casa', date: '2020-02-29' });
+
+      const day = await repository.getDay(ana, pet, '2020-02-29');
+      expect(day?.date).toBe('2020-02-29');
+      expect(day?.shifts[0]?.entries[0]?.log?.id).toBe(logId);
     });
   });
 });

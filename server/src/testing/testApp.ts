@@ -88,7 +88,7 @@ export const createUnusedPlanRepository = (): PlanRepository => {
   const unused = async (): Promise<never> => {
     throw new Error('planRepository no debería usarse en esta prueba');
   };
-  return { getPlan: unused, replacePlan: unused };
+  return { getPlan: unused, getDay: unused, replacePlan: unused };
 };
 
 // Dependencias completas de createApp para pruebas: solo hay que indicar lo que cambia.

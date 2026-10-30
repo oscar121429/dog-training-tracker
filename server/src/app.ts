@@ -16,6 +16,7 @@ import { createSecurityHeaders } from './middleware/securityHeaders.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
 import { createExercisesRouter } from './routes/exercises.js';
+import { createDayRouter } from './routes/day.js';
 import { createPetsRouter } from './routes/pets.js';
 import { createPlanRouter } from './routes/plan.js';
 import type { ExerciseRepository } from './exercises/exerciseRepository.js';
@@ -91,6 +92,16 @@ export const createApp = (deps: AppDependencies): Express => {
   app.use(
     '/api/pets/:petId/plan',
     createPlanRouter({
+      planRepository: deps.planRepository,
+      authService: deps.authService,
+      httpConfig: deps.httpConfig,
+      logger,
+    }),
+  );
+
+  app.use(
+    '/api/pets/:petId/day',
+    createDayRouter({
       planRepository: deps.planRepository,
       authService: deps.authService,
       httpConfig: deps.httpConfig,

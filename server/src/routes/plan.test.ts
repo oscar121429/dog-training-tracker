@@ -87,6 +87,7 @@ const setup = () => {
   };
   const planRepository = {
     getPlan: vi.fn<PlanRepository['getPlan']>().mockResolvedValue(PLAN),
+    getDay: vi.fn<PlanRepository['getDay']>(),
     replacePlan: vi
       .fn<PlanRepository['replacePlan']>()
       .mockResolvedValue({ replaced: true, plan: PLAN }),

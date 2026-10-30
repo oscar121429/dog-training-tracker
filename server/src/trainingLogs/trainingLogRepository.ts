@@ -62,7 +62,7 @@ export interface TrainingLogRepository {
   delete(userId: string, logId: string): Promise<boolean>;
 }
 
-interface TrainingLogRow {
+export interface TrainingLogRow {
   id: string;
   pet_id: string;
   pet_name: string;
@@ -83,7 +83,7 @@ interface TrainingLogRow {
 // La fecha sale como texto YYYY-MM-DD (el controlador de pg convertiría un `date` en un Date con zona
 // horaria local). El ejercicio sale de la columna guardada (t.exercise_id), que la FK compuesta
 // mantiene coherente con el nivel; el nivel solo aporta su dificultad.
-const SELECT_LOGS = `
+export const SELECT_LOGS = `
   SELECT t.id, t.pet_id, p.name AS pet_name, t.exercise_id, e.name AS exercise_name,
          t.level_id, l.difficulty, t.shift, to_char(t.trained_on, 'YYYY-MM-DD') AS trained_on,
          t.score, t.notes, t.created_at, t.updated_at,
@@ -94,7 +94,7 @@ const SELECT_LOGS = `
   JOIN exercise_levels l ON l.id = t.level_id
   JOIN exercises e ON e.id = t.exercise_id`;
 
-const toTrainingLog = (row: TrainingLogRow): TrainingLog => ({
+export const toTrainingLog = (row: TrainingLogRow): TrainingLog => ({
   id: row.id,
   petId: row.pet_id,
   petName: row.pet_name,

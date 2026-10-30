@@ -1,4 +1,5 @@
 import {
+  trainingDaySchema,
   trainingPlanSchema,
   type TrainingPlanData,
   type TrainingShift,
@@ -284,6 +285,205 @@ describe('planRepository.replacePlan', () => {
     await expect(
       createPlanRepository(pool).replacePlan(USER, PET, input({ casa: [EX_A] })),
     ).rejects.toBe(failure);
+    expect(controlStatements(statements)).toEqual(['BEGIN', 'ROLLBACK']);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+});
+
+const LOG_A = 'aa1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b01';
+const LOG_C = 'aa1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b03';
+const LOG_LEGACY = 'aa1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b04';
+const EX_C = '7a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b03';
+const DATE = '2026-10-30';
+
+const dayRow = (shift: TrainingShift, overrides: Record<string, unknown> = {}, enabled = true) => ({
+  ...planRow(shift, {}, enabled),
+  planned: null,
+  log_id: null,
+  suggested_level_id: null,
+  ...overrides,
+});
+
+const exerciseFields = (exerciseId: string, name: string) => {
+  // Solo las columnas del ejercicio (sin las del elemento del plan).
+  const fields: Record<string, unknown> = { ...itemFields('x', exerciseId, name, 0) };
+  delete fields.item_id;
+  delete fields.position;
+  return fields;
+};
+
+const logRow = (id: string, shift: TrainingShift | null, exerciseId: string, name: string) => ({
+  id,
+  pet_id: PET,
+  pet_name: 'Luna',
+  exercise_id: exerciseId,
+  exercise_name: name,
+  level_id: LEVEL,
+  difficulty: 'facil',
+  shift,
+  trained_on: DATE,
+  score: 3,
+  notes: null,
+  created_at: new Date('2026-10-30T10:00:00.123Z'),
+  updated_at: new Date('2026-10-30T10:00:00.123Z'),
+  cursor_created_at: '2026-10-30T10:00:00.123456Z',
+});
+
+describe('planRepository.getDay', () => {
+  const okResponses = (): Response[] => [
+    { rows: [] }, // SET TRANSACTION
+    { rows: [dayRow('casa'), dayRow('manana'), dayRow('tarde'), dayRow('noche')] },
+    { rows: [] }, // registros del día
+  ];
+
+  it('lee en una transacción de solo lectura: instantánea única, estructura y registros', async () => {
+    const { pool, statements, release } = fakePool(okResponses());
+    const day = await createPlanRepository(pool).getDay(USER, PET, DATE);
+
+    expect(day).not.toBeNull();
+    expect(statements.map((s) => s.text.trim().split(/\s+/)[0])).toEqual([
+      'BEGIN',
+      'SET',
+      'WITH',
+      'SELECT',
+      'COMMIT',
+    ]);
+    expect(statements[1]?.text).toBe('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+    expect(statements[2]?.values).toEqual([USER, PET, ['casa', 'manana', 'tarde', 'noche'], DATE]);
+    expect(statements[3]?.values).toEqual([USER, PET, DATE]);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('el SQL ordena plan y fuera de plan, evita duplicados y solo lee', async () => {
+    const { pool, statements } = fakePool(okResponses());
+    await createPlanRepository(pool).getDay(USER, PET, DATE);
+
+    const sql = statements[2]?.text ?? '';
+    // Plan primero (por posición) y después los fuera de plan por created_at e id.
+    expect(sql).toMatch(/ORDER BY array_position\(\$3::text\[\], s\.shift\), en\.planned DESC/);
+    expect(sql).toMatch(/en\.planned_position,\s+en\.log_created_at,\s+en\.log_id/);
+    // Los fuera de plan se excluyen del plan de su mismo turno: nunca duplican un ejercicio.
+    expect(sql).toMatch(/UNION ALL/);
+    expect(sql).toMatch(/WHERE NOT EXISTS \(\s*SELECT 1 FROM pet_plan_items i/);
+    expect(sql).toMatch(/i\.shift = l\.shift AND i\.exercise_id = l\.exercise_id/);
+    // Solo registros con turno, de la mascota del usuario y de la fecha pedida.
+    expect(sql).toMatch(/t\.pet_id = \$2 AND t\.user_id = \$1 AND t\.trained_on = \$4::date/);
+    expect(sql).toMatch(/t\.shift IS NOT NULL/);
+    expect(sql).toMatch(/p\.id = \$2 AND p\.user_id = \$1/);
+    for (const text of statements.map((s) => s.text)) {
+      expect(text).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/);
+      expect(text).not.toContain(USER);
+      expect(text).not.toContain(PET);
+      expect(text).not.toContain(DATE);
+    }
+    // Registros del día: con y sin turno, filtrados por usuario, mascota y fecha.
+    expect(statements[3]?.text).toMatch(
+      /t\.user_id = \$1 AND t\.pet_id = \$2 AND t\.trained_on = \$3::date/,
+    );
+  });
+
+  it('devuelve null sin leer registros si la mascota no es del usuario (sin filas)', async () => {
+    const { pool, statements } = fakePool([{ rows: [] }, { rows: [] }]);
+    const day = await createPlanRepository(pool).getDay(USER, PET, DATE);
+
+    expect(day).toBeNull();
+    expect(statements.filter((s) => s.text.includes('t.trained_on = $3::date'))).toHaveLength(0);
+    expect(statements.map((s) => s.text).slice(-1)).toEqual(['COMMIT']);
+  });
+
+  it('une estructura y registros: plan primero, fuera de plan después y legacyLogs aparte', async () => {
+    const { pool } = fakePool([
+      { rows: [] },
+      {
+        rows: [
+          dayRow('casa', {
+            planned: true,
+            log_id: LOG_A,
+            suggested_level_id: LEVEL,
+            ...exerciseFields(EX_A, 'Sentado'),
+          }),
+          dayRow('casa', { planned: true, ...exerciseFields(EX_B, 'Quieto') }),
+          dayRow('casa', {
+            planned: false,
+            log_id: LOG_C,
+            ...exerciseFields(EX_C, 'Ya no en el plan'),
+          }),
+          dayRow('manana'),
+          dayRow('tarde', {}, false),
+          dayRow('noche'),
+        ],
+      },
+      {
+        rows: [
+          logRow(LOG_A, 'casa', EX_A, 'Sentado'),
+          logRow(LOG_C, 'casa', EX_C, 'Ya no en el plan'),
+          logRow(LOG_LEGACY, null, EX_A, 'Sentado'),
+        ],
+      },
+    ]);
+    const day = await createPlanRepository(pool).getDay(USER, PET, DATE);
+
+    expect(trainingDaySchema.safeParse(day).success).toBe(true);
+    expect(day?.date).toBe(DATE);
+    expect(day?.shifts.map((s) => [s.shift, s.enabled])).toEqual([
+      ['casa', true],
+      ['manana', true],
+      ['tarde', false],
+      ['noche', true],
+    ]);
+    const casa = day?.shifts[0]?.entries ?? [];
+    expect(casa.map((e) => [e.exercise.name, e.planned, e.log?.id ?? null])).toEqual([
+      ['Sentado', true, LOG_A],
+      ['Quieto', true, null],
+      ['Ya no en el plan', false, LOG_C],
+    ]);
+    // Sin registro no hay puntuación, nunca un cero implícito.
+    expect(casa[1]?.log).toBeNull();
+    expect(casa[0]?.suggestedLevelId).toBe(LEVEL);
+    expect(casa[1]?.suggestedLevelId).toBeNull();
+    expect(casa[0]?.log?.shift).toBe('casa');
+    // El registro sin turno solo aparece en legacyLogs.
+    expect(day?.legacyLogs.map((l) => [l.id, l.shift])).toEqual([[LOG_LEGACY, null]]);
+    expect(day?.shifts.flatMap((s) => s.entries).some((e) => e.log?.id === LOG_LEGACY)).toBe(false);
+    expect(JSON.stringify(day)).not.toContain(USER);
+  });
+
+  it('aunque falten filas de algún turno, devuelve siempre los cuatro (activos por defecto)', async () => {
+    const { pool } = fakePool([{ rows: [] }, { rows: [dayRow('tarde', {}, false)] }, { rows: [] }]);
+    const day = await createPlanRepository(pool).getDay(USER, PET, DATE);
+
+    expect(day?.shifts.map((s) => [s.shift, s.enabled, s.entries.length])).toEqual([
+      ['casa', true, 0],
+      ['manana', true, 0],
+      ['tarde', false, 0],
+      ['noche', true, 0],
+    ]);
+    expect(day?.legacyLogs).toEqual([]);
+  });
+
+  it('descarta un registro sin turno asociado por error a un ejercicio de un turno', async () => {
+    const { pool } = fakePool([
+      { rows: [] },
+      {
+        rows: [
+          dayRow('casa', { planned: true, log_id: LOG_LEGACY, ...exerciseFields(EX_A, 'Sentado') }),
+          dayRow('manana'),
+          dayRow('tarde'),
+          dayRow('noche'),
+        ],
+      },
+      { rows: [logRow(LOG_LEGACY, null, EX_A, 'Sentado')] },
+    ]);
+    const day = await createPlanRepository(pool).getDay(USER, PET, DATE);
+
+    expect(day?.shifts[0]?.entries[0]?.log).toBeNull();
+  });
+
+  it('si falla una sentencia deshace la transacción, libera la conexión y relanza el error', async () => {
+    const failure = new Error('fallo simulado');
+    const { pool, statements, release } = fakePool([{ rows: [] }, failure]);
+
+    await expect(createPlanRepository(pool).getDay(USER, PET, DATE)).rejects.toBe(failure);
     expect(controlStatements(statements)).toEqual(['BEGIN', 'ROLLBACK']);
     expect(release).toHaveBeenCalledTimes(1);
   });
