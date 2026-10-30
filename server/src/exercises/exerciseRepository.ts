@@ -52,7 +52,7 @@ export interface ExerciseRepository {
   delete(userId: string, exerciseId: string): Promise<boolean>;
 }
 
-interface ExerciseRow {
+export interface ExerciseRow {
   id: string;
   is_global: boolean;
   name: string;
@@ -64,7 +64,7 @@ interface ExerciseRow {
 }
 
 // Ejercicio con sus niveles en un único resultado (json_agg ordena de fácil a avanzado).
-const SELECT_EXERCISES = `
+export const SELECT_EXERCISES = `
   SELECT e.id, (e.user_id IS NULL) AS is_global, e.name, e.category, e.description,
          e.created_at, e.updated_at,
          COALESCE(
@@ -86,10 +86,10 @@ const sqlList = (values: readonly string[]): string =>
   `ARRAY[${values.map((value) => `'${value}'`).join(', ')}]::text[]`;
 
 // Las listas salen de constantes del código (nunca de entrada externa).
-const withDifficulties = (sql: string): string =>
+export const withDifficulties = (sql: string): string =>
   sql.replace('$DIFFICULTIES', sqlList(EXERCISE_DIFFICULTIES));
 
-const toExercise = (row: ExerciseRow): Exercise => ({
+export const toExercise = (row: ExerciseRow): Exercise => ({
   id: row.id,
   scope: row.is_global ? 'global' : 'custom',
   name: row.name,

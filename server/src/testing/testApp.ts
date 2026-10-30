@@ -4,6 +4,7 @@ import type { VerificationService } from '../auth/verificationService.js';
 import type { ExerciseRepository } from '../exercises/exerciseRepository.js';
 import type { PetRepository } from '../pets/petRepository.js';
 import type { TrainingLogRepository } from '../trainingLogs/trainingLogRepository.js';
+import type { PlanRepository } from '../trainingPlan/planRepository.js';
 import { buildHttpConfig } from '../config/http.js';
 import { createEmailLogId } from '../logging/emailLogId.js';
 
@@ -82,6 +83,14 @@ export const createUnusedTrainingLogRepository = (): TrainingLogRepository => {
   };
 };
 
+// Repositorio del plan de entrenamiento para pruebas que no lo usan: cualquier uso inesperado falla.
+export const createUnusedPlanRepository = (): PlanRepository => {
+  const unused = async (): Promise<never> => {
+    throw new Error('planRepository no debería usarse en esta prueba');
+  };
+  return { getPlan: unused, replacePlan: unused };
+};
+
 // Dependencias completas de createApp para pruebas: solo hay que indicar lo que cambia.
 export const testAppDeps = (
   overrides: Partial<AppDependencies> & Pick<AppDependencies, 'checkDatabase'>,
@@ -91,6 +100,7 @@ export const testAppDeps = (
   petRepository: createUnusedPetRepository(),
   exerciseRepository: createUnusedExerciseRepository(),
   trainingLogRepository: createUnusedTrainingLogRepository(),
+  planRepository: createUnusedPlanRepository(),
   httpConfig: testHttpConfig,
   emailLogId: testEmailLogId,
   rateLimits: unlimitedRateLimits,

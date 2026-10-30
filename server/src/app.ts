@@ -21,6 +21,7 @@ import type { ExerciseRepository } from './exercises/exerciseRepository.js';
 import type { PetRepository } from './pets/petRepository.js';
 import { createTrainingLogsRouter } from './routes/trainingLogs.js';
 import type { TrainingLogRepository } from './trainingLogs/trainingLogRepository.js';
+import type { PlanRepository } from './trainingPlan/planRepository.js';
 
 export interface AppDependencies {
   checkDatabase: () => Promise<boolean>;
@@ -32,6 +33,7 @@ export interface AppDependencies {
   petRepository: PetRepository;
   exerciseRepository: ExerciseRepository;
   trainingLogRepository: TrainingLogRepository;
+  planRepository: PlanRepository;
   httpConfig: HttpConfig;
   emailLogId: EmailLogId;
   // Por defecto escribe en la consola (lista blanca de campos; ver logging/securityLog.ts).

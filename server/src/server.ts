@@ -6,6 +6,7 @@ import { createSessionRepository } from './auth/sessionRepository.js';
 import { createExerciseRepository } from './exercises/exerciseRepository.js';
 import { createPetRepository } from './pets/petRepository.js';
 import { createTrainingLogRepository } from './trainingLogs/trainingLogRepository.js';
+import { createPlanRepository } from './trainingPlan/planRepository.js';
 import { loadDotEnvFile, loadEnv } from './config/env.js';
 import { buildHttpConfig } from './config/http.js';
 import { checkDatabase, createPool } from './db/pool.js';
@@ -58,6 +59,7 @@ const main = async (): Promise<void> => {
     petRepository: createPetRepository(pool),
     exerciseRepository: createExerciseRepository(pool),
     trainingLogRepository: createTrainingLogRepository(pool),
+    planRepository: createPlanRepository(pool),
     httpConfig,
     // LOG_HASH_KEY solo se usa para derivar los identificadores de correo de los logs; nunca se imprime.
     emailLogId: createEmailLogId(env.LOG_HASH_KEY),
