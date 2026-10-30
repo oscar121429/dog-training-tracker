@@ -1,4 +1,10 @@
-import { MAX_PETS_PER_USER, petListResponseSchema, petResponseSchema } from '@dog-training/shared';
+import {
+  MAX_PETS_PER_USER,
+  TRAINING_SHIFTS,
+  petListResponseSchema,
+  petResponseSchema,
+  type PetData,
+} from '@dog-training/shared';
 import type pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -173,6 +179,107 @@ describe('mascotas con PostgreSQL de pruebas', () => {
       expect(await countPets('user_id = $1', [ana.id])).toBe(MAX_PETS_PER_USER);
       // El límite es por usuario.
       expect((await send(bea, 'post', '/api/pets', { name: 'Hola' })).status).toBe(201);
+    });
+  });
+
+  describe('turnos de entrenamiento al crear una mascota', () => {
+    // Requiere la migración add-training-shifts aplicada en la base de pruebas.
+    const shiftsOf = async (petId: string) =>
+      (
+        await pool.query<{ shift: string; enabled: boolean; user_id: string }>(
+          'SELECT shift, enabled, user_id FROM pet_training_shifts WHERE pet_id = $1',
+          [petId],
+        )
+      ).rows;
+    const countShifts = async () =>
+      (await pool.query<{ n: number }>('SELECT count(*)::int AS n FROM pet_training_shifts'))
+        .rows[0]?.n ?? 0;
+
+    it('crea la mascota con sus cuatro turnos, todos activos y del propietario', async () => {
+      const ana = await createUser('ana@example.com');
+      const created = await send(ana, 'post', '/api/pets', { name: 'Luna' });
+      expect(created.status).toBe(201);
+
+      const rows = await shiftsOf(created.body.pet.id);
+      expect(rows.map((row) => row.shift).sort()).toEqual([...TRAINING_SHIFTS].sort());
+      expect(rows.every((row) => row.enabled)).toBe(true);
+      expect(rows.every((row) => row.user_id === ana.id)).toBe(true);
+    });
+
+    it('cada mascota tiene sus propios cuatro turnos y los de otra persona no se mezclan', async () => {
+      const ana = await createUser('ana@example.com');
+      const bea = await createUser('bea@example.com');
+      const anaPet = (await send(ana, 'post', '/api/pets', { name: 'De Ana' })).body.pet;
+      const anaPet2 = (await send(ana, 'post', '/api/pets', { name: 'De Ana 2' })).body.pet;
+      const beaPet = (await send(bea, 'post', '/api/pets', { name: 'De Bea' })).body.pet;
+
+      expect(await shiftsOf(anaPet.id)).toHaveLength(4);
+      expect(await shiftsOf(anaPet2.id)).toHaveLength(4);
+      expect((await shiftsOf(beaPet.id)).every((row) => row.user_id === bea.id)).toBe(true);
+      expect(await countShifts()).toBe(12);
+    });
+
+    it('al alcanzar el límite no se crea la mascota ni ningún turno', async () => {
+      const ana = await createUser('ana@example.com');
+      // Inserción directa: estas mascotas no pasan por el repositorio y no tienen turnos.
+      await pool.query(
+        `INSERT INTO pets (user_id, name) SELECT $1, 'Perro ' || g FROM generate_series(1, $2) g`,
+        [ana.id, MAX_PETS_PER_USER],
+      );
+      expect(await countShifts()).toBe(0);
+
+      const blocked = await send(ana, 'post', '/api/pets', { name: 'Uno más' });
+      expect(blocked.status).toBe(409);
+      expect(blocked.body.error.code).toBe('PET_LIMIT_REACHED');
+      expect(await countPets('user_id = $1', [ana.id])).toBe(MAX_PETS_PER_USER);
+      expect(await countShifts()).toBe(0);
+    });
+
+    it('si falla la inserción de un turno no queda creada la mascota', async () => {
+      const ana = await createUser('ana@example.com');
+      const data: PetData = {
+        name: 'Atómica',
+        breed: null,
+        birthDate: null,
+        weightKg: null,
+        sex: null,
+        notes: null,
+      };
+      // Restricción temporal solo en la base de pruebas: rechaza el turno `noche` (el último en
+      // insertarse no importa: la sentencia es atómica y debe deshacerse entera).
+      await pool.query(
+        `ALTER TABLE pet_training_shifts
+         ADD CONSTRAINT zz_test_reject_noche CHECK (shift <> 'noche') NOT VALID`,
+      );
+      try {
+        await expect(createPetRepository(pool).create(ana.id, data)).rejects.toThrow();
+      } finally {
+        await pool.query(
+          'ALTER TABLE pet_training_shifts DROP CONSTRAINT IF EXISTS zz_test_reject_noche',
+        );
+      }
+      expect(await countPets('user_id = $1', [ana.id])).toBe(0);
+      expect(await countShifts()).toBe(0);
+
+      // Retirada la restricción, el alta vuelve a funcionar con sus cuatro turnos.
+      const ok = await createPetRepository(pool).create(ana.id, data);
+      expect(ok.created).toBe(true);
+      expect(await countShifts()).toBe(4);
+    });
+
+    it('los turnos se eliminan en cascada con la mascota y con la cuenta', async () => {
+      const ana = await createUser('ana@example.com');
+      const bea = await createUser('bea@example.com');
+      const anaPet = (await send(ana, 'post', '/api/pets', { name: 'De Ana' })).body.pet;
+      await send(bea, 'post', '/api/pets', { name: 'De Bea' });
+      expect(await countShifts()).toBe(8);
+
+      expect((await send(ana, 'delete', `/api/pets/${anaPet.id}`)).status).toBe(204);
+      expect(await shiftsOf(anaPet.id)).toEqual([]);
+      expect(await countShifts()).toBe(4);
+
+      await pool.query('DELETE FROM users WHERE id = $1', [bea.id]);
+      expect(await countShifts()).toBe(0);
     });
   });
 

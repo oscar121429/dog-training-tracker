@@ -1,4 +1,4 @@
-import { MAX_PETS_PER_USER, type Pet, type PetData } from '@dog-training/shared';
+import { MAX_PETS_PER_USER, TRAINING_SHIFTS, type Pet, type PetData } from '@dog-training/shared';
 import type { Queryable } from '../db/transaction.js';
 
 // Acceso a datos de las mascotas. REGLA DE AISLAMIENTO: todas las operaciones reciben el id del
@@ -64,12 +64,23 @@ export const createPetRepository = (db: Queryable): PetRepository => ({
   },
 
   async create(userId, data) {
-    // Un único INSERT ... SELECT con el límite como condición (sin lectura previa separada).
+    // Una única sentencia (atómica): inserta la mascota con el límite como condición (sin lectura
+    // previa separada) y, de ella, sus turnos, todos activos. Si el límite se alcanza `new_pet` queda
+    // vacío y no se inserta ningún turno; si falla cualquier inserción, no se escribe nada. La FK
+    // (pet_id, user_id) de los turnos se comprueba al final de la sentencia, con la mascota ya insertada.
     const result = await db.query<PetRow>(
-      `INSERT INTO pets (user_id, name, breed, birth_date, weight_kg, sex, notes)
-       SELECT $1, $2, $3, $4, $5, $6, $7
-       WHERE (SELECT count(*) FROM pets WHERE user_id = $1) < $8
-       RETURNING ${COLUMNS}`,
+      `WITH new_pet AS (
+         INSERT INTO pets (user_id, name, breed, birth_date, weight_kg, sex, notes)
+         SELECT $1, $2, $3, $4, $5, $6, $7
+         WHERE (SELECT count(*) FROM pets WHERE user_id = $1) < $8
+         RETURNING ${COLUMNS}
+       ), new_shifts AS (
+         INSERT INTO pet_training_shifts (pet_id, user_id, shift, enabled)
+         SELECT p.id, $1::uuid, s.shift, true
+         FROM new_pet p
+         CROSS JOIN unnest($9::text[]) AS s (shift)
+       )
+       SELECT * FROM new_pet`,
       [
         userId,
         data.name,
@@ -79,6 +90,7 @@ export const createPetRepository = (db: Queryable): PetRepository => ({
         data.sex,
         data.notes,
         MAX_PETS_PER_USER,
+        [...TRAINING_SHIFTS],
       ],
     );
     const row = result.rows[0];
