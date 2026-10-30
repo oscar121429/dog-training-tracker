@@ -17,6 +17,7 @@ import { createAuthRouter } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
 import { createExercisesRouter } from './routes/exercises.js';
 import { createPetsRouter } from './routes/pets.js';
+import { createPlanRouter } from './routes/plan.js';
 import type { ExerciseRepository } from './exercises/exerciseRepository.js';
 import type { PetRepository } from './pets/petRepository.js';
 import { createTrainingLogsRouter } from './routes/trainingLogs.js';
@@ -83,6 +84,17 @@ export const createApp = (deps: AppDependencies): Express => {
       emailLogId: deps.emailLogId,
       loginEmailIpLimiter: limiters.loginEmailIp,
       resendEmailIpLimiter: limiters.resendEmailIp,
+    }),
+  );
+
+  // Antes que el router de mascotas: /api/pets/:petId/plan tiene su propio router.
+  app.use(
+    '/api/pets/:petId/plan',
+    createPlanRouter({
+      planRepository: deps.planRepository,
+      authService: deps.authService,
+      httpConfig: deps.httpConfig,
+      logger,
     }),
   );
 
