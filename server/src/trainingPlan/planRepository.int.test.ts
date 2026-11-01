@@ -66,20 +66,35 @@ describe('planRepository con PostgreSQL de pruebas', () => {
     return exerciseId;
   };
 
+  const ALL_SHIFTS = ['casa', 'manana', 'tarde', 'noche'] as const;
+
+  // Plan común: una sola lista de ejercicios (su orden es el orden de los cuatro turnos) y el estado de
+  // cada turno; `disabled` son los turnos desactivados.
+  const commonPlan = (
+    exerciseIds: string[] = [],
+    disabled: TrainingShift[] = [],
+  ): TrainingPlanData => ({
+    exerciseIds,
+    shifts: ALL_SHIFTS.map((shift) => ({ shift, enabled: !disabled.includes(shift) })),
+  });
+
+  // COMPATIBILIDAD, solo para los tests de `getDay` de más abajo: se escribieron con una lista por turno
+  // y se adaptarán con la Tarea 3B (vista diaria sobre el plan común). Aquí se limita a aplanar esas
+  // listas en una sola, sin repetidos y en el orden casa, mañana, tarde, noche.
   const plan = (
     lists: Partial<Record<TrainingShift, string[]>> = {},
     disabled: TrainingShift[] = [],
-  ): TrainingPlanData => ({
-    shifts: (['casa', 'manana', 'tarde', 'noche'] as const).map((shift) => ({
-      shift,
-      enabled: !disabled.includes(shift),
-      exerciseIds: lists[shift] ?? [],
-    })),
-  });
+  ): TrainingPlanData =>
+    commonPlan([...new Set(ALL_SHIFTS.flatMap((shift) => lists[shift] ?? []))], disabled);
 
-  const idsOf = async (userId: string, petId: string, shift: TrainingShift) => {
+  const idsOf = async (userId: string, petId: string) => {
     const current = await repository.getPlan(userId, petId);
-    return current?.shifts.find((s) => s.shift === shift)?.items.map((i) => i.exercise.id);
+    return current?.items.map((i) => i.exercise.id);
+  };
+
+  const enabledOf = async (userId: string, petId: string) => {
+    const current = await repository.getPlan(userId, petId);
+    return current?.shifts.map((s) => s.enabled);
   };
 
   const countRows = async (table: string, petId: string): Promise<number> =>
@@ -88,6 +103,30 @@ describe('planRepository con PostgreSQL de pruebas', () => {
         petId,
       ])
     ).rows[0]?.n ?? 0;
+
+  const positionsOf = async (petId: string): Promise<number[]> =>
+    (
+      await pool.query<{ position: number }>(
+        'SELECT position FROM pet_plan_items WHERE pet_id = $1 ORDER BY position',
+        [petId],
+      )
+    ).rows.map((row) => row.position);
+
+  // Ejercicios personalizados, cada uno con su nivel (el contrato exige al menos uno).
+  const createCustomExercises = async (userId: string, count: number): Promise<string[]> => {
+    const created = await pool.query<{ id: string }>(
+      `INSERT INTO exercises (user_id, category, name)
+       SELECT $1, 'obediencia', 'Ejercicio ' || g FROM generate_series(1, $2::int) g RETURNING id`,
+      [userId, count],
+    );
+    const ids = created.rows.map((row) => row.id);
+    await pool.query(
+      `INSERT INTO exercise_levels (exercise_id, difficulty, instructions, success_criteria)
+       SELECT id, 'facil', 'Instrucciones', 'Criterio' FROM unnest($1::uuid[]) AS id`,
+      [ids],
+    );
+    return ids;
+  };
 
   beforeAll(async () => {
     pool = await openTestPool();
@@ -103,18 +142,21 @@ describe('planRepository con PostgreSQL de pruebas', () => {
   });
 
   describe('getPlan', () => {
-    it('devuelve los cuatro turnos activos y vacíos aunque no existan sus filas', async () => {
+    it('plan vacío: los cuatro turnos activos y ninguna lista, aunque no existan sus filas', async () => {
       const ana = await createUser('ana@example.com');
       const pet = await createPet(ana);
 
       const current = await repository.getPlan(ana, pet);
       expect(trainingPlanSchema.safeParse(current).success).toBe(true);
-      expect(current?.shifts.map((s) => [s.shift, s.enabled, s.items.length])).toEqual([
-        ['casa', true, 0],
-        ['manana', true, 0],
-        ['tarde', true, 0],
-        ['noche', true, 0],
-      ]);
+      expect(current).toEqual({
+        shifts: [
+          { shift: 'casa', enabled: true },
+          { shift: 'manana', enabled: true },
+          { shift: 'tarde', enabled: true },
+          { shift: 'noche', enabled: true },
+        ],
+        items: [],
+      });
     });
 
     it('una mascota ajena o inexistente da null', async () => {
@@ -124,6 +166,93 @@ describe('planRepository con PostgreSQL de pruebas', () => {
 
       expect(await repository.getPlan(bea, pet)).toBeNull();
       expect(await repository.getPlan(ana, '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10')).toBeNull();
+    });
+
+    it('devuelve una sola lista común ordenada por posición, con los ejercicios y sus niveles', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const custom = await createExercise(ana, 'Propio');
+      const global = await createGlobalExercise('Sentado');
+      // Insertados desordenados: el resultado va por posición, no por inserción.
+      for (const [exerciseId, position] of [
+        [global, 1],
+        [custom.exerciseId, 0],
+      ] as const) {
+        await pool.query(
+          `INSERT INTO pet_plan_items (user_id, pet_id, exercise_id, position) VALUES ($1, $2, $3, $4)`,
+          [ana, pet, exerciseId, position],
+        );
+      }
+
+      const current = await repository.getPlan(ana, pet);
+      expect(trainingPlanSchema.safeParse(current).success).toBe(true);
+      expect(current?.items.map((i) => [i.position, i.exercise.id])).toEqual([
+        [0, custom.exerciseId],
+        [1, global],
+      ]);
+      expect(current?.items[0]?.exercise).toMatchObject({
+        scope: 'custom',
+        levels: [{ difficulty: 'facil' }],
+      });
+      expect(current?.items[1]?.exercise.scope).toBe('global');
+      for (const shift of current?.shifts ?? []) expect(shift).not.toHaveProperty('items');
+    });
+
+    it('los cuatro estados son independientes: cada combinación se devuelve tal cual', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = (await createExercise(ana, 'A')).exerciseId;
+      await pool.query(
+        `INSERT INTO pet_plan_items (user_id, pet_id, exercise_id, position) VALUES ($1, $2, $3, 0)`,
+        [ana, pet, a],
+      );
+      const states = { casa: false, manana: true, tarde: false, noche: true };
+      for (const shift of ALL_SHIFTS) {
+        await pool.query(
+          `INSERT INTO pet_training_shifts (pet_id, user_id, shift, enabled) VALUES ($1, $2, $3, $4)`,
+          [pet, ana, shift, states[shift]],
+        );
+      }
+
+      const current = await repository.getPlan(ana, pet);
+      expect(current?.shifts.map((s) => [s.shift, s.enabled])).toEqual([
+        ['casa', false],
+        ['manana', true],
+        ['tarde', false],
+        ['noche', true],
+      ]);
+      // Un turno desactivado no oculta ejercicios: la lista es la misma.
+      expect(current?.items).toHaveLength(1);
+    });
+
+    it('con algún turno sin fila, ese turno cuenta como activo', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      await pool.query(
+        `INSERT INTO pet_training_shifts (pet_id, user_id, shift, enabled) VALUES ($1, $2, 'tarde', false)`,
+        [pet, ana],
+      );
+      expect(await enabledOf(ana, pet)).toEqual([true, true, false, true]);
+    });
+
+    it('no incluye ejercicios privados de otra persona ni mezcla planes de otras mascotas', async () => {
+      const ana = await createUser('ana@example.com');
+      const bea = await createUser('bea@example.com');
+      const pet = await createPet(ana);
+      const other = await createPet(ana, 'Rocky');
+      const own = (await createExercise(ana, 'Propio')).exerciseId;
+      const foreign = (await createExercise(bea, 'Ajeno')).exerciseId;
+      const insert = (petId: string, exerciseId: string, position: number, userId = ana) =>
+        pool.query(
+          `INSERT INTO pet_plan_items (user_id, pet_id, exercise_id, position) VALUES ($1, $2, $3, $4)`,
+          [userId, petId, exerciseId, position],
+        );
+      await insert(pet, own, 0);
+      await insert(pet, foreign, 1); // dato corrupto: no accesible para Ana
+      await insert(other, own, 0);
+
+      expect(await idsOf(ana, pet)).toEqual([own]);
+      expect(await idsOf(ana, other)).toEqual([own]);
     });
   });
 
@@ -137,114 +266,186 @@ describe('planRepository con PostgreSQL de pruebas', () => {
       const result = await repository.replacePlan(
         ana,
         pet,
-        plan({ casa: [b, a.exerciseId], noche: [a.exerciseId] }, ['tarde']),
+        commonPlan([b, a.exerciseId], ['tarde']),
       );
 
       expect(result.replaced).toBe(true);
       if (!result.replaced) return;
       expect(trainingPlanSchema.safeParse(result.plan).success).toBe(true);
       expect(result.plan.shifts.map((s) => s.enabled)).toEqual([true, true, false, true]);
-      expect(result.plan.shifts[0]?.items.map((i) => [i.position, i.exercise.id])).toEqual([
+      expect(result.plan.items.map((i) => [i.position, i.exercise.id])).toEqual([
         [0, b],
         [1, a.exerciseId],
       ]);
-      expect(result.plan.shifts[0]?.items[0]?.exercise).toMatchObject({
+      expect(result.plan.items[0]?.exercise).toMatchObject({
         scope: 'global',
         levels: [{ difficulty: 'facil' }],
       });
-      expect(result.plan.shifts[3]?.items.map((i) => i.exercise.id)).toEqual([a.exerciseId]);
       expect(await countRows('pet_training_shifts', pet)).toBe(4);
       // Lo mismo que devuelve getPlan.
       expect(await repository.getPlan(ana, pet)).toEqual(result.plan);
     });
 
-    it('reemplaza, no añade: lo que no figura se quita y los que se conservan mantienen su id', async () => {
+    it('guarda UNA fila por ejercicio, no cuatro copias', async () => {
       const ana = await createUser('ana@example.com');
       const pet = await createPet(ana);
-      const a = (await createExercise(ana, 'A')).exerciseId;
-      const b = (await createExercise(ana, 'B')).exerciseId;
-      const c = (await createExercise(ana, 'C')).exerciseId;
+      const ids = await createCustomExercises(ana, 5);
 
-      const first = await repository.replacePlan(ana, pet, plan({ casa: [a, b] }));
-      const idOfA = first.replaced
-        ? first.plan.shifts[0]?.items.find((i) => i.exercise.id === a)?.id
-        : undefined;
+      await repository.replacePlan(ana, pet, commonPlan(ids));
+      expect(await countRows('pet_plan_items', pet)).toBe(5);
+      expect(await positionsOf(pet)).toEqual([0, 1, 2, 3, 4]);
+    });
 
-      await repository.replacePlan(ana, pet, plan({ casa: [c, a] }));
+    it('añadir ejercicios: al final o al principio, y los que se conservan mantienen su id', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const [a = '', b = '', c = ''] = await createCustomExercises(ana, 3);
+
+      const first = await repository.replacePlan(ana, pet, commonPlan([a]));
+      const idOfA = first.replaced ? first.plan.items[0]?.id : undefined;
       expect(idOfA).toBeDefined();
-      expect(await idsOf(ana, pet, 'casa')).toEqual([c, a]);
+
+      await repository.replacePlan(ana, pet, commonPlan([a, b]));
+      expect(await idsOf(ana, pet)).toEqual([a, b]);
+      await repository.replacePlan(ana, pet, commonPlan([c, a, b]));
+      expect(await idsOf(ana, pet)).toEqual([c, a, b]);
+
       const again = await repository.getPlan(ana, pet);
-      expect(again?.shifts[0]?.items.find((i) => i.exercise.id === a)?.id).toBe(idOfA);
+      expect(again?.items.find((i) => i.exercise.id === a)?.id).toBe(idOfA);
+      expect(await positionsOf(pet)).toEqual([0, 1, 2]);
+    });
+
+    it('eliminar ejercicios: lo que no figura se quita del plan completo y el resto se renumera', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const [a = '', b = '', c = ''] = await createCustomExercises(ana, 3);
+
+      await repository.replacePlan(ana, pet, commonPlan([a, b, c]));
+      await repository.replacePlan(ana, pet, commonPlan([a, c]));
+      expect(await idsOf(ana, pet)).toEqual([a, c]);
+      expect(await positionsOf(pet)).toEqual([0, 1]);
       expect(await countRows('pet_plan_items', pet)).toBe(2);
 
-      await repository.replacePlan(ana, pet, plan());
+      await repository.replacePlan(ana, pet, commonPlan());
       expect(await countRows('pet_plan_items', pet)).toBe(0);
+      expect((await repository.getPlan(ana, pet))?.items).toEqual([]);
     });
 
-    it('permite permutar posiciones y reordenar (la unicidad diferible se comprueba al confirmar)', async () => {
+    it('reordenar: permutar posiciones es válido (la unicidad diferible se comprueba al confirmar)', async () => {
       const ana = await createUser('ana@example.com');
       const pet = await createPet(ana);
-      const ids = await Promise.all(
-        ['A', 'B', 'C', 'D'].map(async (name) => (await createExercise(ana, name)).exerciseId),
-      );
-      const [a, b, c, d] = ids as [string, string, string, string];
+      const [a = '', b = '', c = '', d = ''] = await createCustomExercises(ana, 4);
 
-      await repository.replacePlan(ana, pet, plan({ casa: [a, b, c, d] }));
-      await repository.replacePlan(ana, pet, plan({ casa: [d, c, b, a] }));
-      expect(await idsOf(ana, pet, 'casa')).toEqual([d, c, b, a]);
-      await repository.replacePlan(ana, pet, plan({ casa: [b, a, d, c] }));
-      expect(await idsOf(ana, pet, 'casa')).toEqual([b, a, d, c]);
+      await repository.replacePlan(ana, pet, commonPlan([a, b, c, d]));
+      await repository.replacePlan(ana, pet, commonPlan([d, c, b, a]));
+      expect(await idsOf(ana, pet)).toEqual([d, c, b, a]);
+      await repository.replacePlan(ana, pet, commonPlan([b, a, d, c]));
+      expect(await idsOf(ana, pet)).toEqual([b, a, d, c]);
+      expect(await positionsOf(pet)).toEqual([0, 1, 2, 3]);
     });
 
-    it('un ejercicio puede estar en varios turnos, cada uno con su propia posición', async () => {
+    it('reordenar y quitar a la vez no choca con las posiciones antiguas', async () => {
       const ana = await createUser('ana@example.com');
       const pet = await createPet(ana);
-      const a = (await createExercise(ana, 'A')).exerciseId;
-      const b = (await createExercise(ana, 'B')).exerciseId;
-
-      await repository.replacePlan(
-        ana,
-        pet,
-        plan({ casa: [a], manana: [b, a], tarde: [a], noche: [a, b] }),
-      );
-      expect(await idsOf(ana, pet, 'casa')).toEqual([a]);
-      expect(await idsOf(ana, pet, 'manana')).toEqual([b, a]);
-      expect(await idsOf(ana, pet, 'noche')).toEqual([a, b]);
+      const [a = '', b = '', c = '', d = ''] = await createCustomExercises(ana, 4);
+      await repository.replacePlan(ana, pet, commonPlan([a, b, c]));
+      // d ocupa la posición 0 (antes de a), b pasa a la 1 y c a la 2; a se quita.
+      await repository.replacePlan(ana, pet, commonPlan([d, b, c]));
+      expect(await idsOf(ana, pet)).toEqual([d, b, c]);
+      expect(await positionsOf(pet)).toEqual([0, 1, 2]);
     });
 
-    it('desactivar un turno conserva su lista, y reactivarlo la recupera', async () => {
+    it('cambiar los estados de activación no toca la lista y cada turno es independiente', async () => {
       const ana = await createUser('ana@example.com');
       const pet = await createPet(ana);
-      const a = (await createExercise(ana, 'A')).exerciseId;
+      const [a = '', b = ''] = await createCustomExercises(ana, 2);
 
-      await repository.replacePlan(ana, pet, plan({ tarde: [a] }));
-      await repository.replacePlan(ana, pet, plan({ tarde: [a] }, ['tarde']));
-      const disabled = await repository.getPlan(ana, pet);
-      expect(disabled?.shifts[2]).toMatchObject({ shift: 'tarde', enabled: false });
-      expect(disabled?.shifts[2]?.items).toHaveLength(1);
-
-      await repository.replacePlan(ana, pet, plan({ tarde: [a] }));
-      expect((await repository.getPlan(ana, pet))?.shifts[2]?.enabled).toBe(true);
+      await repository.replacePlan(ana, pet, commonPlan([a, b]));
+      for (const disabled of [['noche'], ['casa', 'tarde'], [], ['manana']] as TrainingShift[][]) {
+        await repository.replacePlan(ana, pet, commonPlan([a, b], disabled));
+        expect(await enabledOf(ana, pet)).toEqual(ALL_SHIFTS.map((s) => !disabled.includes(s)));
+        expect(await idsOf(ana, pet)).toEqual([a, b]);
+      }
     });
 
-    it('admite 30 ejercicios en un turno y la base de datos rechaza el 31 sin cambiar el plan', async () => {
+    it('todos los turnos desactivados: el plan se conserva y al reactivarlos vuelve igual', async () => {
       const ana = await createUser('ana@example.com');
       const pet = await createPet(ana);
-      const created = await pool.query<{ id: string }>(
-        `INSERT INTO exercises (user_id, category, name)
-         SELECT $1, 'obediencia', 'Ejercicio ' || g FROM generate_series(1, 31) g RETURNING id`,
-        [ana],
-      );
-      const ids = created.rows.map((row) => row.id);
+      const [a = '', b = '', c = ''] = await createCustomExercises(ana, 3);
 
-      const full = await repository.replacePlan(ana, pet, plan({ casa: ids.slice(0, 30) }));
+      await repository.replacePlan(ana, pet, commonPlan([c, a, b]));
+      const before = await repository.getPlan(ana, pet);
+      await repository.replacePlan(ana, pet, commonPlan([c, a, b], [...ALL_SHIFTS]));
+      expect(await enabledOf(ana, pet)).toEqual([false, false, false, false]);
+      expect(await idsOf(ana, pet)).toEqual([c, a, b]);
+
+      await repository.replacePlan(ana, pet, commonPlan([c, a, b]));
+      expect(await repository.getPlan(ana, pet)).toEqual(before);
+    });
+
+    it('solo cambia updated_at del turno cuyo estado cambia', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      await repository.replacePlan(ana, pet, commonPlan());
+      const stamps = async () =>
+        (
+          await pool.query<{ shift: string; updated_at: Date }>(
+            'SELECT shift, updated_at FROM pet_training_shifts WHERE pet_id = $1 ORDER BY shift',
+            [pet],
+          )
+        ).rows.map((row) => [row.shift, row.updated_at.getTime()] as const);
+      const before = await stamps();
+
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await repository.replacePlan(ana, pet, commonPlan([], ['manana']));
+      const after = await stamps();
+
+      for (const [shift, stamp] of before) {
+        const now = after.find(([s]) => s === shift)?.[1];
+        if (shift === 'manana') expect(now).toBeGreaterThan(stamp);
+        else expect(now).toBe(stamp);
+      }
+    });
+
+    it('admite 30 ejercicios y la base de datos rechaza el 31 sin cambiar nada (ni el plan ni los estados)', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const ids = await createCustomExercises(ana, 31);
+
+      const full = await repository.replacePlan(ana, pet, commonPlan(ids.slice(0, 30)));
       expect(full.replaced).toBe(true);
-      expect(await idsOf(ana, pet, 'casa')).toHaveLength(30);
+      expect(await idsOf(ana, pet)).toHaveLength(30);
 
-      // El repositorio no valida el máximo (lo hace el esquema compartido): aquí actúa la restricción
-      // de la base de datos y la transacción se deshace entera.
-      await expect(repository.replacePlan(ana, pet, plan({ casa: ids }))).rejects.toThrow();
-      expect(await idsOf(ana, pet, 'casa')).toEqual(ids.slice(0, 30));
+      // El repositorio no valida el máximo (lo hace el esquema compartido): aquí actúa la restricción de
+      // la base de datos y la transacción se deshace entera, también el cambio de estados.
+      await expect(
+        repository.replacePlan(ana, pet, commonPlan(ids, ['noche', 'tarde'])),
+      ).rejects.toThrow();
+      expect(await idsOf(ana, pet)).toEqual(ids.slice(0, 30));
+      expect(await enabledOf(ana, pet)).toEqual([true, true, true, true]);
+    });
+
+    it('el máximo es por mascota y no se multiplica por turno', async () => {
+      const ana = await createUser('ana@example.com');
+      const ids = await createCustomExercises(ana, 30);
+      for (const name of ['Luna', 'Rocky']) {
+        const pet = await createPet(ana, name);
+        expect((await repository.replacePlan(ana, pet, commonPlan(ids))).replaced).toBe(true);
+        expect(await countRows('pet_plan_items', pet)).toBe(30);
+      }
+    });
+
+    it('ejercicios repetidos: se rechazan y no cambia nada (el esquema compartido ya los filtra antes)', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const [a = '', b = ''] = await createCustomExercises(ana, 2);
+      await repository.replacePlan(ana, pet, commonPlan([a]));
+
+      await expect(
+        repository.replacePlan(ana, pet, commonPlan([b, b], ['casa'])),
+      ).rejects.toThrow();
+      expect(await idsOf(ana, pet)).toEqual([a]);
+      expect(await enabledOf(ana, pet)).toEqual([true, true, true, true]);
     });
 
     it('una mascota ajena o inexistente no se modifica', async () => {
@@ -253,76 +454,173 @@ describe('planRepository con PostgreSQL de pruebas', () => {
       const pet = await createPet(ana);
       const a = (await createExercise(ana, 'A')).exerciseId;
       const beas = (await createExercise(bea, 'B')).exerciseId;
-      await repository.replacePlan(ana, pet, plan({ casa: [a] }));
+      await repository.replacePlan(ana, pet, commonPlan([a]));
 
-      expect(await repository.replacePlan(bea, pet, plan({ casa: [beas] }))).toEqual({
+      expect(await repository.replacePlan(bea, pet, commonPlan([beas], ['casa']))).toEqual({
         replaced: false,
         reason: 'pet_not_found',
       });
       expect(
-        await repository.replacePlan(ana, '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10', plan()),
+        await repository.replacePlan(ana, '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10', commonPlan()),
       ).toEqual({ replaced: false, reason: 'pet_not_found' });
-      expect(await idsOf(ana, pet, 'casa')).toEqual([a]);
+      expect(await idsOf(ana, pet)).toEqual([a]);
+      expect(await enabledOf(ana, pet)).toEqual([true, true, true, true]);
     });
 
-    it('un ejercicio de otra persona o inexistente se rechaza sin cambiar nada', async () => {
+    it('un ejercicio de otra persona o inexistente se rechaza sin cambiar nada (ni los estados)', async () => {
       const ana = await createUser('ana@example.com');
       const bea = await createUser('bea@example.com');
       const pet = await createPet(ana);
       const own = (await createExercise(ana, 'Propio')).exerciseId;
       const foreign = (await createExercise(bea, 'Ajeno')).exerciseId;
-      await repository.replacePlan(ana, pet, plan({ casa: [own] }, ['noche']));
+      await repository.replacePlan(ana, pet, commonPlan([own], ['noche']));
 
       for (const bad of [foreign, '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10']) {
-        expect(await repository.replacePlan(ana, pet, plan({ manana: [own, bad] }))).toEqual({
+        expect(await repository.replacePlan(ana, pet, commonPlan([own, bad], ['casa']))).toEqual({
           replaced: false,
           reason: 'exercise_not_found',
         });
       }
-      const current = await repository.getPlan(ana, pet);
-      expect(current?.shifts.map((s) => s.items.length)).toEqual([1, 0, 0, 0]);
-      expect(current?.shifts[3]?.enabled).toBe(false);
+      expect(await idsOf(ana, pet)).toEqual([own]);
+      expect(await enabledOf(ana, pet)).toEqual([true, true, true, false]);
+    });
+
+    it('el plan de una mascota no afecta al de otra, aunque compartan ejercicios', async () => {
+      const ana = await createUser('ana@example.com');
+      const luna = await createPet(ana, 'Luna');
+      const rocky = await createPet(ana, 'Rocky');
+      const [a = '', b = ''] = await createCustomExercises(ana, 2);
+
+      await repository.replacePlan(ana, luna, commonPlan([a, b]));
+      await repository.replacePlan(ana, rocky, commonPlan([b], ['casa']));
+      await repository.replacePlan(ana, rocky, commonPlan([]));
+
+      expect(await idsOf(ana, luna)).toEqual([a, b]);
+      expect(await idsOf(ana, rocky)).toEqual([]);
+      expect(await enabledOf(ana, luna)).toEqual([true, true, true, true]);
     });
 
     it('quitar un ejercicio del plan no borra sus registros de entrenamiento', async () => {
       const ana = await createUser('ana@example.com');
       const pet = await createPet(ana);
       const { exerciseId, levelId } = await createExercise(ana, 'Con registros');
-      await repository.replacePlan(ana, pet, plan({ casa: [exerciseId] }));
+      await repository.replacePlan(ana, pet, commonPlan([exerciseId]));
+      for (const shift of ['casa', 'noche', null]) {
+        await pool.query(
+          `INSERT INTO training_logs (user_id, pet_id, exercise_id, level_id, shift, trained_on, score)
+           VALUES ($1, $2, $3, $4, $5, current_date, 3)`,
+          [ana, pet, exerciseId, levelId, shift],
+        );
+      }
+
+      await repository.replacePlan(ana, pet, commonPlan());
+      expect(await idsOf(ana, pet)).toEqual([]);
+      expect(await countRows('training_logs', pet)).toBe(3);
+    });
+
+    it('desactivar turnos no toca los registros históricos de ningún turno', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const { exerciseId, levelId } = await createExercise(ana, 'Con registros');
+      await repository.replacePlan(ana, pet, commonPlan([exerciseId]));
       await pool.query(
         `INSERT INTO training_logs (user_id, pet_id, exercise_id, level_id, shift, trained_on, score)
-         VALUES ($1, $2, $3, $4, 'casa', current_date, 3)`,
+         VALUES ($1, $2, $3, $4, 'noche', current_date, 4)`,
         [ana, pet, exerciseId, levelId],
       );
-
-      await repository.replacePlan(ana, pet, plan());
-      expect(await idsOf(ana, pet, 'casa')).toEqual([]);
+      await repository.replacePlan(ana, pet, commonPlan([exerciseId], [...ALL_SHIFTS]));
       expect(await countRows('training_logs', pet)).toBe(1);
     });
 
-    it('reemplazos simultáneos de la misma mascota se serializan: ninguno falla y el resultado es uno de ellos', async () => {
-      const ana = await createUser('ana@example.com');
-      const pet = await createPet(ana);
-      const ids = await Promise.all(
-        ['A', 'B', 'C'].map(async (name) => (await createExercise(ana, name)).exerciseId),
-      );
-      const [a, b, c] = ids as [string, string, string];
-      const candidates = [[a, b, c], [c, b, a], [b], [a, c], []];
+    describe('restricciones de la base de datos', () => {
+      it('rechaza una posición repetida, una posición fuera de 0..29 y un ejercicio repetido', async () => {
+        const ana = await createUser('ana@example.com');
+        const pet = await createPet(ana);
+        const [a = '', b = ''] = await createCustomExercises(ana, 2);
+        const insert = (exerciseId: string, position: number) =>
+          pool.query(
+            `INSERT INTO pet_plan_items (user_id, pet_id, exercise_id, position) VALUES ($1, $2, $3, $4)`,
+            [ana, pet, exerciseId, position],
+          );
+        await insert(a, 0);
+        await expect(insert(b, 0)).rejects.toThrow();
+        await expect(insert(b, 30)).rejects.toThrow();
+        await expect(insert(b, -1)).rejects.toThrow();
+        await expect(insert(a, 5)).rejects.toThrow();
+        expect(await countRows('pet_plan_items', pet)).toBe(1);
+      });
+    });
 
-      const results = await Promise.all(
-        candidates.map((list) => repository.replacePlan(ana, pet, plan({ casa: list }))),
-      );
-      expect(results.every((r) => r.replaced)).toBe(true);
+    describe('concurrencia', () => {
+      it('reemplazos simultáneos de la misma mascota se serializan: ninguno falla y gana un plan completo', async () => {
+        const ana = await createUser('ana@example.com');
+        const pet = await createPet(ana);
+        const [a = '', b = '', c = ''] = await createCustomExercises(ana, 3);
+        // Cada candidato une una lista con un conjunto de turnos desactivados: el resultado final debe ser
+        // uno de ellos entero, nunca la lista de uno y los estados de otro.
+        const candidates: Array<[string[], TrainingShift[]]> = [
+          [[a, b, c], []],
+          [[c, b, a], ['casa']],
+          [[b], ['manana', 'tarde']],
+          [[a, c], ['noche']],
+          [[], [...ALL_SHIFTS]],
+        ];
 
-      const final = await idsOf(ana, pet, 'casa');
-      expect(candidates).toContainEqual(final);
-      const positions = (
-        await pool.query<{ position: number }>(
-          'SELECT position FROM pet_plan_items WHERE pet_id = $1 ORDER BY position',
-          [pet],
-        )
-      ).rows.map((row) => row.position);
-      expect(positions).toEqual((final ?? []).map((_, index) => index));
+        const results = await Promise.all(
+          candidates.map(([list, disabled]) =>
+            repository.replacePlan(ana, pet, commonPlan(list, disabled)),
+          ),
+        );
+        expect(results.every((r) => r.replaced)).toBe(true);
+
+        const finalList = (await idsOf(ana, pet)) ?? [];
+        const finalEnabled = await enabledOf(ana, pet);
+        const matches = candidates.some(
+          ([list, disabled]) =>
+            JSON.stringify(list) === JSON.stringify(finalList) &&
+            JSON.stringify(ALL_SHIFTS.map((s) => !disabled.includes(s))) ===
+              JSON.stringify(finalEnabled),
+        );
+        expect(matches).toBe(true);
+        expect(await positionsOf(pet)).toEqual(finalList.map((_, index) => index));
+        expect(await countRows('pet_plan_items', pet)).toBe(finalList.length);
+      });
+
+      it('reordenaciones simultáneas (permutaciones) no violan la unicidad de posiciones', async () => {
+        const ana = await createUser('ana@example.com');
+        const pet = await createPet(ana);
+        const ids = await createCustomExercises(ana, 6);
+        await repository.replacePlan(ana, pet, commonPlan(ids));
+        const permutations = [
+          [...ids].reverse(),
+          [...ids.slice(3), ...ids.slice(0, 3)],
+          [ids[1] ?? '', ids[0] ?? '', ...ids.slice(2)],
+          [...ids],
+        ];
+        const results = await Promise.all(
+          permutations.map((list) => repository.replacePlan(ana, pet, commonPlan(list))),
+        );
+        expect(results.every((r) => r.replaced)).toBe(true);
+        expect(permutations).toContainEqual(await idsOf(ana, pet));
+        expect(await positionsOf(pet)).toEqual([0, 1, 2, 3, 4, 5]);
+      });
+
+      it('lecturas durante los reemplazos siempre ven un plan completo y coherente', async () => {
+        const ana = await createUser('ana@example.com');
+        const pet = await createPet(ana);
+        const ids = await createCustomExercises(ana, 4);
+        const writes = Array.from({ length: 6 }, (_, i) =>
+          repository.replacePlan(ana, pet, commonPlan(i % 2 === 0 ? ids : ids.slice(0, 2))),
+        );
+        const reads = Array.from({ length: 12 }, () => repository.getPlan(ana, pet));
+        const [, observed] = await Promise.all([Promise.all(writes), Promise.all(reads)]);
+        for (const seen of observed) {
+          const parsed = trainingPlanSchema.safeParse(seen);
+          expect(parsed.error?.issues).toBeUndefined();
+          const count = seen?.items.length ?? 0;
+          expect([0, 2, 4]).toContain(count);
+        }
+      });
     });
   });
 

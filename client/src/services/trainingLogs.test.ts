@@ -54,6 +54,44 @@ const lastCall = (fn: ReturnType<typeof mockFetch>) =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe('lectura', () => {
+  it.each(['casa', 'manana', 'tarde', 'noche'] as const)(
+    'filtra por el turno «%s» en la consulta',
+    async (shift) => {
+      const fn = mockFetch(jsonResponse(200, { trainingLogs: [], nextCursor: null }));
+      await listTrainingLogs({ shift });
+      expect(lastCall(fn)[0]).toBe(`/api/training-logs?shift=${shift}`);
+    },
+  );
+
+  it('combina el turno con los demás filtros y sin turno no lo envía', async () => {
+    const fn = mockFetch(jsonResponse(200, { trainingLogs: [], nextCursor: null }));
+    await listTrainingLogs({ petId: LOG.petId, shift: 'noche', from: '2026-10-01', limit: 20 });
+    const query = new URLSearchParams(lastCall(fn)[0].split('?')[1]);
+    expect(Object.fromEntries(query)).toEqual({
+      petId: LOG.petId,
+      shift: 'noche',
+      from: '2026-10-01',
+      limit: '20',
+    });
+    const other = mockFetch(jsonResponse(200, { trainingLogs: [], nextCursor: null }));
+    await listTrainingLogs({ petId: LOG.petId });
+    expect(lastCall(other)[0]).not.toContain('shift');
+  });
+
+  it('acepta registros con turno y sin turno en la respuesta', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        trainingLogs: [LOG, { ...LOG, id: '9c1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b02', shift: 'tarde' }],
+        nextCursor: null,
+      }),
+    );
+    const outcome = await listTrainingLogs();
+    expect(outcome.kind === 'ok' && outcome.data.trainingLogs.map((l) => l.shift)).toEqual([
+      null,
+      'tarde',
+    ]);
+  });
+
   it('lista sin filtros ni CSRF', async () => {
     const fn = mockFetch(jsonResponse(200, { trainingLogs: [LOG], nextCursor: null }));
     expect(await listTrainingLogs()).toEqual({

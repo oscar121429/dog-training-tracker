@@ -18,8 +18,8 @@ export const API_ERROR_CODES = {
   exerciseLimitReached: 'EXERCISE_LIMIT_REACHED',
   // Ejercicio o nivel con sesiones de entrenamiento registradas: no se puede eliminar ni quitar.
   exerciseInUse: 'EXERCISE_IN_USE',
-  // Planificación por turnos: puntuar en un turno desactivado, puntuar un ejercicio que no está en el
-  // plan de ese turno y superar el máximo de ejercicios por turno (todos con HTTP 409).
+  // Planificación: puntuar en un turno desactivado, puntuar un ejercicio que no está en el plan y superar
+  // el máximo de ejercicios del plan, 30 en total (todos con HTTP 409).
   shiftDisabled: 'SHIFT_DISABLED',
   exerciseNotInPlan: 'EXERCISE_NOT_IN_PLAN',
   planLimitReached: 'PLAN_LIMIT_REACHED',

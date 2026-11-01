@@ -5,7 +5,9 @@ import { API_ERROR_CODES, apiErrorResponseSchema } from '@dog-training/shared';
 
 export type FieldErrors = Partial<Record<string, string>>;
 
-export type ApiOutcome<T> =
+// `C` son los códigos de conflicto (409) que una operación concreta sabe distinguir (ver `conflictCodes`).
+// Sin ellos es `never`: el resultado es el de siempre y ninguna pantalla existente cambia.
+export type ApiOutcome<T, C extends string = never> =
   | { kind: 'ok'; data: T }
   // Sin sesión válida (401) o con un token CSRF que ya no corresponde a la sesión (403): hay que
   // volver a comprobar la sesión.
@@ -17,6 +19,8 @@ export type ApiOutcome<T> =
   | { kind: 'limit' }
   // Conflicto de integridad (409) propio del recurso, p. ej. un ejercicio con sesiones registradas.
   | { kind: 'conflict' }
+  // Conflicto (409) con un código concreto de la operación, p. ej. un turno desactivado.
+  | { kind: 'conflict_code'; code: C }
   | { kind: 'error' };
 
 const readJson = async (response: Response): Promise<unknown> => {
@@ -39,7 +43,7 @@ const fieldErrorsOf = (body: unknown): FieldErrors => {
   return fieldErrors;
 };
 
-export const apiCall = async <T>(
+export const apiCall = async <T, C extends string = never>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
   options: {
@@ -49,9 +53,12 @@ export const apiCall = async <T>(
     limitCode?: string | undefined;
     // Código de error 409 que significa "conflicto de integridad" en este recurso (si lo tiene).
     conflictCode?: string | undefined;
+    // Códigos 409 que la operación distingue: el resultado lleva el código concreto (`conflict_code`).
+    // Un 409 con otro código sigue siendo un error genérico.
+    conflictCodes?: readonly C[] | undefined;
     parse: (body: unknown) => T | undefined;
   },
-): Promise<ApiOutcome<T>> => {
+): Promise<ApiOutcome<T, C>> => {
   try {
     const headers: Record<string, string> = {};
     if (options.csrfToken !== undefined) headers['X-CSRF-Token'] = options.csrfToken;
@@ -78,6 +85,8 @@ export const apiCall = async <T>(
     if (response.status === 409 && code !== undefined) {
       if (code === options.limitCode) return { kind: 'limit' };
       if (code === options.conflictCode) return { kind: 'conflict' };
+      const known = options.conflictCodes?.find((candidate) => candidate === code);
+      if (known !== undefined) return { kind: 'conflict_code', code: known };
     }
     return { kind: 'error' };
   } catch {

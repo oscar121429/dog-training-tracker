@@ -43,28 +43,22 @@ const exercise = (id: string, name: string) => ({
 });
 
 const PLAN: TrainingPlan = {
-  shifts: SHIFTS.map((shift) => ({
-    shift,
-    enabled: shift !== 'tarde',
-    items:
-      shift === 'casa'
-        ? [
-            { id: randomUUID(), position: 0, exercise: exercise(EXERCISE_B, 'Quieto') },
-            { id: randomUUID(), position: 1, exercise: exercise(EXERCISE_A, 'Sentado') },
-          ]
-        : [],
-  })),
+  shifts: SHIFTS.map((shift) => ({ shift, enabled: shift !== 'tarde' })),
+  items: [
+    { id: randomUUID(), position: 0, exercise: exercise(EXERCISE_B, 'Quieto') },
+    { id: randomUUID(), position: 1, exercise: exercise(EXERCISE_A, 'Sentado') },
+  ],
 };
 
+// Cuerpo del PUT: una sola lista común de ejercicios y el estado de los cuatro turnos (por defecto, todos
+// activos salvo «tarde»).
 const planBody = (
-  lists: Partial<Record<TrainingShift, string[]>> = {},
+  exerciseIds: string[] = [],
   order: readonly TrainingShift[] = SHIFTS,
+  isEnabled: (shift: TrainingShift) => boolean = (shift) => shift !== 'tarde',
 ) => ({
-  shifts: order.map((shift) => ({
-    shift,
-    enabled: shift !== 'tarde',
-    exerciseIds: lists[shift] ?? [],
-  })),
+  exerciseIds,
+  shifts: order.map((shift) => ({ shift, enabled: isEnabled(shift) })),
 });
 
 const manyIds = (count: number): string[] => Array.from({ length: count }, () => randomUUID());
@@ -198,6 +192,32 @@ describe('GET /api/pets/:petId/plan', () => {
     expect(JSON.stringify(response.body)).not.toContain(USER.id);
   });
 
+  it('devuelve una sola lista común y el estado de cada turno, sin ejercicios por turno', async () => {
+    const { app } = setup();
+    const response = await authedGet(app, PLAN_PATH);
+    const plan = trainingPlanResponseSchema.parse(response.body).plan;
+    expect(plan.items.map((item) => item.exercise.name)).toEqual(['Quieto', 'Sentado']);
+    expect(plan.shifts).toEqual([
+      { shift: 'casa', enabled: true },
+      { shift: 'manana', enabled: true },
+      { shift: 'tarde', enabled: false },
+      { shift: 'noche', enabled: true },
+    ]);
+    for (const shift of response.body.plan.shifts) expect(shift).not.toHaveProperty('items');
+  });
+
+  it('un plan vacío con los cuatro turnos activos', async () => {
+    const { app, planRepository } = setup();
+    planRepository.getPlan.mockResolvedValue({
+      shifts: SHIFTS.map((shift) => ({ shift, enabled: true })),
+      items: [],
+    });
+    const response = await authedGet(app, PLAN_PATH);
+    expect(response.status).toBe(200);
+    expect(response.body.plan.items).toEqual([]);
+    expect(response.body.plan.shifts.every((s: { enabled: boolean }) => s.enabled)).toBe(true);
+  });
+
   it('una mascota inexistente o ajena responde 404', async () => {
     const { app, planRepository } = setup();
     planRepository.getPlan.mockResolvedValue(null);
@@ -228,21 +248,18 @@ describe('GET /api/pets/:petId/plan', () => {
 describe('PUT /api/pets/:petId/plan', () => {
   it('sustituye el plan con el propietario de la sesión y devuelve 200 con el plan', async () => {
     const { app, planRepository } = setup();
-    const response = await authedPut(
-      app,
-      PLAN_PATH,
-      planBody({ casa: [EXERCISE_B, EXERCISE_A], noche: [EXERCISE_A] }),
-    );
+    const response = await authedPut(app, PLAN_PATH, planBody([EXERCISE_B, EXERCISE_A]));
 
     expect(response.status).toBe(200);
     expect(trainingPlanResponseSchema.parse(response.body).plan).toEqual(PLAN);
     expect(planRepository.replacePlan).toHaveBeenCalledTimes(1);
     expect(planRepository.replacePlan).toHaveBeenCalledWith(USER.id, PET_ID, {
+      exerciseIds: [EXERCISE_B, EXERCISE_A],
       shifts: [
-        { shift: 'casa', enabled: true, exerciseIds: [EXERCISE_B, EXERCISE_A] },
-        { shift: 'manana', enabled: true, exerciseIds: [] },
-        { shift: 'tarde', enabled: false, exerciseIds: [] },
-        { shift: 'noche', enabled: true, exerciseIds: [EXERCISE_A] },
+        { shift: 'casa', enabled: true },
+        { shift: 'manana', enabled: true },
+        { shift: 'tarde', enabled: false },
+        { shift: 'noche', enabled: true },
       ],
     });
   });
@@ -252,30 +269,68 @@ describe('PUT /api/pets/:petId/plan', () => {
     const response = await authedPut(
       app,
       PLAN_PATH,
-      planBody({}, ['noche', 'tarde', 'manana', 'casa']),
+      planBody([], ['noche', 'tarde', 'manana', 'casa']),
     );
     expect(response.status).toBe(200);
     const sent = planRepository.replacePlan.mock.calls[0]?.[2];
     expect(sent?.shifts.map((s) => s.shift)).toEqual(['casa', 'manana', 'tarde', 'noche']);
   });
 
-  it('admite exactamente 30 ejercicios en un turno', async () => {
+  it('conserva el orden común de los ejercicios recibido', async () => {
     const { app, planRepository } = setup();
-    const response = await authedPut(app, PLAN_PATH, planBody({ casa: manyIds(30) }));
+    const order = manyIds(5);
+    await authedPut(app, PLAN_PATH, planBody(order));
+    expect(planRepository.replacePlan.mock.calls[0]?.[2].exerciseIds).toEqual(order);
+  });
+
+  it('acepta un plan vacío (quitar todos los ejercicios)', async () => {
+    const { app, planRepository } = setup();
+    expect((await authedPut(app, PLAN_PATH, planBody([]))).status).toBe(200);
+    expect(planRepository.replacePlan.mock.calls[0]?.[2].exerciseIds).toEqual([]);
+  });
+
+  it('acepta los cuatro turnos desactivados y cada combinación de estados', async () => {
+    const { app, planRepository } = setup();
+    const ids = [EXERCISE_A, EXERCISE_B];
+    expect(
+      (
+        await authedPut(
+          app,
+          PLAN_PATH,
+          planBody(ids, SHIFTS, () => false),
+        )
+      ).status,
+    ).toBe(200);
+    for (const only of SHIFTS) {
+      const response = await authedPut(
+        app,
+        PLAN_PATH,
+        planBody(ids, SHIFTS, (shift) => shift === only),
+      );
+      expect(response.status).toBe(200);
+      const sent = planRepository.replacePlan.mock.calls.at(-1)?.[2];
+      expect(sent?.shifts.filter((s) => s.enabled).map((s) => s.shift)).toEqual([only]);
+      expect(sent?.exerciseIds).toEqual(ids);
+    }
+  });
+
+  it('admite exactamente 30 ejercicios en el plan', async () => {
+    const { app, planRepository } = setup();
+    const response = await authedPut(app, PLAN_PATH, planBody(manyIds(30)));
     expect(response.status).toBe(200);
     expect(planRepository.replacePlan).toHaveBeenCalledTimes(1);
   });
 
-  describe('límite de ejercicios por turno', () => {
-    it('más de 30 en un turno responde 409 PLAN_LIMIT_REACHED, sin details y sin tocar el repositorio', async () => {
+  describe('límite de ejercicios del plan', () => {
+    it('más de 30 responde 409 PLAN_LIMIT_REACHED, sin details y sin tocar el repositorio', async () => {
       const { app, planRepository, lines } = setup();
-      const response = await authedPut(app, PLAN_PATH, planBody({ tarde: manyIds(31) }));
+      const response = await authedPut(app, PLAN_PATH, planBody(manyIds(31)));
 
       expect(response.status).toBe(409);
       expect(response.body).toEqual({
         error: {
           code: 'PLAN_LIMIT_REACHED',
-          message: 'Un turno admite como máximo 30 ejercicios',
+          message: 'El plan admite como máximo 30 ejercicios',
         },
       });
       expect(planRepository.replacePlan).not.toHaveBeenCalled();
@@ -283,22 +338,20 @@ describe('PUT /api/pets/:petId/plan', () => {
       expect(lines).toEqual([]);
     });
 
-    it('varios turnos por encima del máximo también responden 409', async () => {
+    it('el máximo es del plan completo: 60 o 120 ejercicios también responden 409', async () => {
       const { app, planRepository } = setup();
-      const response = await authedPut(
-        app,
-        PLAN_PATH,
-        planBody({ casa: manyIds(31), noche: manyIds(40) }),
-      );
-      expect(response.status).toBe(409);
-      expect(response.body.error.code).toBe('PLAN_LIMIT_REACHED');
+      for (const count of [60, 120]) {
+        const response = await authedPut(app, PLAN_PATH, planBody(manyIds(count)));
+        expect(response.status).toBe(409);
+        expect(response.body.error.code).toBe('PLAN_LIMIT_REACHED');
+      }
       expect(planRepository.replacePlan).not.toHaveBeenCalled();
     });
 
     it('el exceso junto a otro problema del cuerpo es un 400 de validación', async () => {
       const { app, planRepository, lines } = setup();
       const response = await authedPut(app, PLAN_PATH, {
-        ...planBody({ casa: manyIds(31) }),
+        ...planBody(manyIds(31)),
         userId: USER.id,
       });
       expect(response.status).toBe(400);
@@ -306,35 +359,54 @@ describe('PUT /api/pets/:petId/plan', () => {
       expect(planRepository.replacePlan).not.toHaveBeenCalled();
       expect(lines.some((line) => line.includes('validation_failed'))).toBe(true);
     });
+
+    it('el exceso junto a un turno desconocido o un estado inválido es un 400', async () => {
+      const { app } = setup();
+      const withShifts = (shifts: unknown) => ({ exerciseIds: manyIds(31), shifts });
+      const base = planBody().shifts;
+      for (const body of [
+        withShifts([...base.slice(0, 3), { shift: 'madrugada', enabled: true }]),
+        withShifts(base.map((s) => ({ ...s, enabled: 'si' }))),
+        withShifts(base.slice(0, 3)),
+      ]) {
+        const response = await authedPut(app, PLAN_PATH, body);
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe('VALIDATION_ERROR');
+      }
+    });
   });
 
   describe('validación del cuerpo (400)', () => {
-    const lists = { casa: [EXERCISE_A] };
+    const ids = [EXERCISE_A];
+    const base = planBody(ids);
     it.each([
-      ['un userId en el cuerpo', { ...planBody(lists), userId: USER.id }],
-      ['un campo desconocido', { ...planBody(lists), extra: true }],
-      ['faltan turnos', { shifts: planBody(lists).shifts.slice(0, 3) }],
-      [
-        'un turno repetido',
-        { shifts: [...planBody(lists).shifts.slice(0, 3), planBody().shifts[0]] },
-      ],
+      ['un userId en el cuerpo', { ...base, userId: USER.id }],
+      ['un campo desconocido', { ...base, extra: true }],
+      ['faltan turnos', { ...base, shifts: base.shifts.slice(0, 3) }],
+      ['un turno repetido', { ...base, shifts: [...base.shifts.slice(0, 3), base.shifts[0]] }],
       [
         'un turno desconocido',
-        {
-          shifts: [
-            ...planBody(lists).shifts.slice(0, 3),
-            { shift: 'madrugada', enabled: true, exerciseIds: [] },
-          ],
-        },
+        { ...base, shifts: [...base.shifts.slice(0, 3), { shift: 'madrugada', enabled: true }] },
       ],
       [
         'un estado que no es booleano',
-        { shifts: planBody(lists).shifts.map((s) => ({ ...s, enabled: 'si' })) },
+        { ...base, shifts: base.shifts.map((s) => ({ ...s, enabled: 'si' })) },
       ],
-      ['un ejercicio repetido en un turno', planBody({ casa: [EXERCISE_A, EXERCISE_A] })],
-      ['un ejercicio que no es UUID', planBody({ casa: ['no-es-uuid'] })],
+      [
+        'un campo de más en un turno',
+        { ...base, shifts: base.shifts.map((s) => ({ ...s, exerciseIds: [] })) },
+      ],
+      [
+        'el formato anterior (ejercicios dentro de cada turno)',
+        { shifts: base.shifts.map((s) => ({ ...s, exerciseIds: [EXERCISE_A] })) },
+      ],
+      ['un ejercicio repetido', planBody([EXERCISE_A, EXERCISE_A])],
+      ['un ejercicio que no es UUID', planBody(['no-es-uuid'])],
+      ['exerciseIds que no es una lista', { ...base, exerciseIds: EXERCISE_A }],
+      ['sin exerciseIds', { shifts: base.shifts }],
+      ['sin turnos', { exerciseIds: ids }],
       ['un cuerpo que no es un objeto', []],
-      ['sin turnos', {}],
+      ['un cuerpo vacío', {}],
     ])('rechaza %s sin tocar el repositorio', async (_name, body) => {
       const { app, planRepository } = setup();
       const response = await authedPut(app, PLAN_PATH, body);
@@ -346,7 +418,7 @@ describe('PUT /api/pets/:petId/plan', () => {
     it('los details no incluyen el valor enviado ni el nombre de claves desconocidas', async () => {
       const { app } = setup();
       const response = await authedPut(app, PLAN_PATH, {
-        ...planBody({ casa: ['valor-secreto-123'] }),
+        ...planBody(['valor-secreto-123']),
         claveRara: 1,
       });
       expect(response.status).toBe(400);
@@ -374,7 +446,7 @@ describe('PUT /api/pets/:petId/plan', () => {
     it('una mascota inexistente o ajena responde 404', async () => {
       const { app, planRepository } = setup();
       planRepository.replacePlan.mockResolvedValue({ replaced: false, reason: 'pet_not_found' });
-      const response = await authedPut(app, PLAN_PATH, planBody({ casa: [EXERCISE_A] }));
+      const response = await authedPut(app, PLAN_PATH, planBody([EXERCISE_A]));
       expect(response.status).toBe(404);
       expect(response.body).toEqual({
         error: { code: 'NOT_FOUND', message: 'Mascota no encontrada' },
@@ -387,7 +459,7 @@ describe('PUT /api/pets/:petId/plan', () => {
         replaced: false,
         reason: 'exercise_not_found',
       });
-      const response = await authedPut(app, PLAN_PATH, planBody({ casa: [EXERCISE_A] }));
+      const response = await authedPut(app, PLAN_PATH, planBody([EXERCISE_A]));
       expect(response.status).toBe(404);
       expect(response.body).toEqual({
         error: { code: 'NOT_FOUND', message: 'Ejercicio no encontrado' },

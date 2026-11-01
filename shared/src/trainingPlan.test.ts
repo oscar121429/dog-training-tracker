@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Exercise } from './exercises.js';
 import { TRAINING_SHIFTS, TRAINING_SHIFT_LABELS, trainingShiftSchema } from './trainingShifts.js';
 import {
-  MAX_PLAN_EXERCISES_PER_SHIFT,
+  MAX_PLAN_EXERCISES,
   legacyTrainingLogSchema,
   shiftTrainingLogSchema,
   trainingDayEntrySchema,
@@ -50,10 +50,10 @@ const LOG = {
 const shiftInput = (shift: string, overrides: Record<string, unknown> = {}) => ({
   shift,
   enabled: true,
-  exerciseIds: [],
   ...overrides,
 });
 const planInput = (overrides: Record<string, unknown> = {}) => ({
+  exerciseIds: [] as string[],
   shifts: TRAINING_SHIFTS.map((shift) => shiftInput(shift)),
   ...overrides,
 });
@@ -84,103 +84,101 @@ describe('turnos', () => {
 });
 
 describe('trainingPlanInputSchema (reemplazo del plan)', () => {
-  it('acepta los cuatro turnos vacíos', () => {
+  const fourShifts = (enabled: Partial<Record<string, boolean>> = {}) =>
+    TRAINING_SHIFTS.map((shift) => shiftInput(shift, { enabled: enabled[shift] ?? true }));
+
+  it('acepta un plan vacío con los cuatro turnos', () => {
     expect(parsePlan(planInput()).success).toBe(true);
   });
 
-  it('acepta un turno desactivado con ejercicios (se conservan)', () => {
+  it('el contrato es { exerciseIds, shifts: [{ shift, enabled }] }', () => {
+    const result = parsePlan({
+      exerciseIds: ids(3),
+      shifts: fourShifts({ noche: false }),
+    });
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual({
+      exerciseIds: ids(3),
+      shifts: [
+        { shift: 'casa', enabled: true },
+        { shift: 'manana', enabled: true },
+        { shift: 'tarde', enabled: true },
+        { shift: 'noche', enabled: false },
+      ],
+    });
+  });
+
+  it('los cuatro estados de activación son independientes', () => {
+    for (const shift of TRAINING_SHIFTS) {
+      const only = parsePlan(
+        planInput({
+          exerciseIds: ids(2),
+          shifts: TRAINING_SHIFTS.map((s) => shiftInput(s, { enabled: s === shift })),
+        }),
+      );
+      expect(only.success).toBe(true);
+      expect(only.data?.shifts.filter((s) => s.enabled).map((s) => s.shift)).toEqual([shift]);
+    }
+  });
+
+  it('acepta todos los turnos desactivados y el plan se conserva', () => {
     const result = parsePlan(
       planInput({
-        shifts: [
-          shiftInput('casa', { enabled: false, exerciseIds: ids(3) }),
-          shiftInput('manana'),
-          shiftInput('tarde'),
-          shiftInput('noche'),
-        ],
+        exerciseIds: ids(3),
+        shifts: TRAINING_SHIFTS.map((s) => shiftInput(s, { enabled: false })),
       }),
     );
     expect(result.success).toBe(true);
-    expect(result.data?.shifts[0]).toMatchObject({ shift: 'casa', enabled: false });
-    expect(result.data?.shifts[0]?.exerciseIds).toEqual(ids(3));
+    expect(result.data?.exerciseIds).toEqual(ids(3));
   });
 
-  it('el límite es de 30 ejercicios por turno: 30 sí, 31 no', () => {
-    const withCount = (count: number) =>
-      planInput({
-        shifts: [
-          shiftInput('casa', { exerciseIds: ids(count) }),
-          shiftInput('manana'),
-          shiftInput('tarde'),
-          shiftInput('noche'),
-        ],
-      });
-    expect(MAX_PLAN_EXERCISES_PER_SHIFT).toBe(30);
-    expect(parsePlan(withCount(0)).success).toBe(true);
-    expect(parsePlan(withCount(30)).success).toBe(true);
-    const over = parsePlan(withCount(31));
+  it('el límite es de 30 ejercicios EN TOTAL: 30 sí, 31 no', () => {
+    expect(MAX_PLAN_EXERCISES).toBe(30);
+    expect(parsePlan(planInput({ exerciseIds: ids(0) })).success).toBe(true);
+    expect(parsePlan(planInput({ exerciseIds: ids(30) })).success).toBe(true);
+    const over = parsePlan(planInput({ exerciseIds: ids(31) }));
     expect(over.success).toBe(false);
-    expect(messages(over)).toEqual(['Un turno admite como máximo 30 ejercicios']);
+    expect(messages(over)).toEqual(['El plan admite como máximo 30 ejercicios']);
   });
 
-  it('el máximo se aplica a cada turno por separado', () => {
-    const full = ids(30);
-    const result = parsePlan(
-      planInput({
-        shifts: TRAINING_SHIFTS.map((shift) => shiftInput(shift, { exerciseIds: full })),
-      }),
-    );
-    expect(result.success).toBe(true);
+  it('el máximo no se multiplica por cuatro: 60 o 120 ejercicios se rechazan', () => {
+    expect(parsePlan(planInput({ exerciseIds: ids(120) })).success).toBe(false);
+    expect(parsePlan(planInput({ exerciseIds: ids(60) })).success).toBe(false);
   });
 
-  it('rechaza un ejercicio repetido en el mismo turno, pero lo admite en turnos distintos', () => {
-    const repeated = parsePlan(
-      planInput({
-        shifts: [
-          shiftInput('casa', { exerciseIds: [uuid(1), uuid(2), uuid(1)] }),
-          shiftInput('manana'),
-          shiftInput('tarde'),
-          shiftInput('noche'),
-        ],
-      }),
-    );
+  it('el exceso de ejercicios se informa solo en exerciseIds (para distinguirlo del resto de errores)', () => {
+    const over = parsePlan(planInput({ exerciseIds: ids(31) }));
+    expect(over.success).toBe(false);
+    if (!over.success) {
+      expect(over.error.issues).toHaveLength(1);
+      expect(over.error.issues[0]).toMatchObject({
+        code: 'too_big',
+        origin: 'array',
+        path: ['exerciseIds'],
+        maximum: MAX_PLAN_EXERCISES,
+      });
+    }
+  });
+
+  it('rechaza un ejercicio repetido en el plan', () => {
+    const repeated = parsePlan(planInput({ exerciseIds: [uuid(1), uuid(2), uuid(1)] }));
     expect(repeated.success).toBe(false);
-    expect(messages(repeated)).toEqual(['Un ejercicio no puede repetirse en el mismo turno']);
-
-    const acrossShifts = parsePlan(
-      planInput({
-        shifts: [
-          shiftInput('casa', { exerciseIds: [uuid(1)] }),
-          shiftInput('manana', { exerciseIds: [uuid(1)] }),
-          shiftInput('tarde', { exerciseIds: [uuid(1)] }),
-          shiftInput('noche', { exerciseIds: [uuid(1)] }),
-        ],
-      }),
-    );
-    expect(acrossShifts.success).toBe(true);
+    expect(messages(repeated)).toEqual(['Un ejercicio no puede repetirse en el plan']);
   });
 
-  it('conserva el orden de los ejercicios dentro del turno', () => {
+  it('conserva el orden común de los ejercicios', () => {
     const order = [uuid(5), uuid(2), uuid(9), uuid(1)];
-    const result = parsePlan(
-      planInput({
-        shifts: [
-          shiftInput('casa', { exerciseIds: order }),
-          shiftInput('manana'),
-          shiftInput('tarde'),
-          shiftInput('noche'),
-        ],
-      }),
-    );
-    expect(result.data?.shifts[0]?.exerciseIds).toEqual(order);
+    expect(parsePlan(planInput({ exerciseIds: order })).data?.exerciseIds).toEqual(order);
   });
 
   it('exige los cuatro turnos exactamente una vez y los devuelve en orden fijo', () => {
     const msg = 'El plan debe incluir los cuatro turnos, sin repetirlos';
-    expect(messages(parsePlan({ shifts: [] }))).toEqual([msg]);
-    expect(messages(parsePlan({ shifts: [shiftInput('casa')] }))).toEqual([msg]);
+    expect(messages(parsePlan({ exerciseIds: [], shifts: [] }))).toEqual([msg]);
+    expect(messages(parsePlan({ exerciseIds: [], shifts: [shiftInput('casa')] }))).toEqual([msg]);
     expect(
       messages(
         parsePlan({
+          exerciseIds: [],
           shifts: [
             shiftInput('casa'),
             shiftInput('casa'),
@@ -192,27 +190,46 @@ describe('trainingPlanInputSchema (reemplazo del plan)', () => {
     ).toEqual([msg]);
     expect(
       parsePlan({
-        shifts: [...TRAINING_SHIFTS.map((shift) => shiftInput(shift)), shiftInput('casa')],
+        exerciseIds: [],
+        shifts: [...fourShifts(), shiftInput('casa')],
       }).success,
     ).toBe(false);
 
     const shuffled = parsePlan({
+      exerciseIds: [],
       shifts: ['noche', 'casa', 'tarde', 'manana'].map((shift) => shiftInput(shift)),
     });
     expect(shuffled.data?.shifts.map((s) => s.shift)).toEqual([...TRAINING_SHIFTS]);
   });
 
+  it('exige exerciseIds y shifts', () => {
+    expect(parsePlan({ shifts: fourShifts() }).success).toBe(false);
+    expect(parsePlan({ exerciseIds: [] }).success).toBe(false);
+    expect(parsePlan({ exerciseIds: undefined, shifts: fourShifts() }).success).toBe(false);
+  });
+
+  it('rechaza el formato anterior (lista de ejercicios por turno)', () => {
+    const legacy = {
+      shifts: TRAINING_SHIFTS.map((shift) => ({ shift, enabled: true, exerciseIds: ids(2) })),
+    };
+    expect(parsePlan(legacy).success).toBe(false);
+    expect(parsePlan({ ...planInput(), shifts: legacy.shifts }).success).toBe(false);
+  });
+
   it('rechaza turnos desconocidos, tipos incorrectos y campos desconocidos', () => {
     const bad = (shift: Record<string, unknown>) =>
-      parsePlan({ shifts: [shift, shiftInput('manana'), shiftInput('tarde'), shiftInput('noche')] })
-        .success;
+      parsePlan(
+        planInput({
+          shifts: [shift, shiftInput('manana'), shiftInput('tarde'), shiftInput('noche')],
+        }),
+      ).success;
     expect(bad(shiftInput('madrugada'))).toBe(false);
     expect(bad(shiftInput('casa', { enabled: 'true' }))).toBe(false);
     expect(bad(shiftInput('casa', { enabled: undefined }))).toBe(false);
-    expect(bad(shiftInput('casa', { exerciseIds: 'abc' }))).toBe(false);
-    expect(bad(shiftInput('casa', { exerciseIds: ['no-uuid'] }))).toBe(false);
+    expect(bad(shiftInput('casa', { exerciseIds: [] }))).toBe(false);
     expect(bad(shiftInput('casa', { userId: uuid(7) }))).toBe(false);
-    expect(bad(shiftInput('casa', { exerciseIds: undefined }))).toBe(false);
+    expect(parsePlan(planInput({ exerciseIds: 'abc' })).success).toBe(false);
+    expect(parsePlan(planInput({ exerciseIds: ['no-uuid'] })).success).toBe(false);
     expect(parsePlan(planInput({ userId: uuid(7) })).success).toBe(false);
     expect(parsePlan(null).success).toBe(false);
     expect(parsePlan({}).success).toBe(false);
@@ -225,56 +242,76 @@ describe('trainingPlanResponseSchema (plan de una mascota)', () => {
     position,
     exercise: exercise(n),
   });
-  const response = (shifts: unknown) => ({ plan: { shifts } });
-  const shiftOf = (shift: string, items: unknown[] = [], enabled = true) => ({
-    shift,
-    enabled,
-    items,
+  const shiftOf = (shift: string, enabled = true) => ({ shift, enabled });
+  const fourShifts = (disabled: string[] = []) =>
+    TRAINING_SHIFTS.map((shift) => shiftOf(shift, !disabled.includes(shift)));
+  const plan = (items: unknown[] = [], shifts: unknown[] = fourShifts()) => ({
+    plan: { shifts, items },
   });
-  const fourShifts = (overrides: Record<string, unknown> = {}) =>
-    TRAINING_SHIFTS.map((shift) => (overrides[shift] ?? shiftOf(shift)) as object);
   const parse = (value: unknown) => trainingPlanResponseSchema.safeParse(value);
 
-  it('acepta los cuatro turnos en orden, activos o no, con sus ejercicios', () => {
-    expect(
-      parse(
-        response(
-          fourShifts({
-            casa: shiftOf('casa', [item(1, 0), item(2, 1)], false),
-            noche: shiftOf('noche', [item(1, 0)]),
-          }),
-        ),
-      ).success,
-    ).toBe(true);
+  it('acepta los cuatro turnos en orden, activos o no, con los ejercicios comunes', () => {
+    expect(parse(plan([item(1, 0), item(2, 1)], fourShifts(['noche']))).success).toBe(true);
+    expect(parse(plan([], fourShifts())).success).toBe(true);
+  });
+
+  it('un turno desactivado no quita ejercicios: el plan es el mismo con cualquier combinación', () => {
+    const items = [item(1, 0), item(2, 1), item(3, 2)];
+    for (const disabled of [[], ['casa'], ['manana', 'tarde'], [...TRAINING_SHIFTS]]) {
+      const result = parse(plan(items, fourShifts(disabled)));
+      expect(result.success).toBe(true);
+      expect(result.data?.plan.items).toHaveLength(3);
+    }
   });
 
   it('rechaza turnos incompletos o desordenados', () => {
-    expect(parse(response([])).success).toBe(false);
-    expect(parse(response(fourShifts().slice(0, 3))).success).toBe(false);
-    expect(parse(response([...fourShifts()].reverse())).success).toBe(false);
+    expect(parse(plan([], [])).success).toBe(false);
+    expect(parse(plan([], fourShifts().slice(0, 3))).success).toBe(false);
+    expect(parse(plan([], [...fourShifts()].reverse())).success).toBe(false);
+  });
+
+  it('los turnos de la respuesta solo llevan su estado: sin ejercicios por turno', () => {
+    expect(
+      parse(
+        plan(
+          [],
+          TRAINING_SHIFTS.map((shift) => ({ shift, enabled: true, items: [] })),
+        ),
+      ).success,
+    ).toBe(false);
   });
 
   it('las posiciones van de 0 a 29, son crecientes y no admiten decimales ni negativos', () => {
-    const withItems = (items: unknown[]) =>
-      parse(response(fourShifts({ casa: shiftOf('casa', items) })));
-    expect(withItems([item(1, 0), item(2, 29)]).success).toBe(true);
-    expect(withItems([item(1, 30)]).success).toBe(false);
-    expect(withItems([item(1, -1)]).success).toBe(false);
-    expect(withItems([item(1, 1.5)]).success).toBe(false);
-    expect(withItems([item(1, 2), item(2, 1)]).success).toBe(false);
-    expect(withItems([item(1, 1), item(2, 1)]).success).toBe(false);
+    expect(parse(plan([item(1, 0), item(2, 29)])).success).toBe(true);
+    expect(parse(plan([item(1, 30)])).success).toBe(false);
+    expect(parse(plan([item(1, -1)])).success).toBe(false);
+    expect(parse(plan([item(1, 1.5)])).success).toBe(false);
+    expect(parse(plan([item(1, 2), item(2, 1)])).success).toBe(false);
+    expect(parse(plan([item(1, 1), item(2, 1)])).success).toBe(false);
   });
 
-  it('no admite un ejercicio repetido en un turno ni más de 30 elementos', () => {
-    expect(
-      parse(response(fourShifts({ casa: shiftOf('casa', [item(1, 0), item(1, 1)]) }))).success,
-    ).toBe(false);
+  it('admite 30 ejercicios, no 31, y no admite un ejercicio repetido', () => {
+    const thirty = Array.from({ length: 30 }, (_, i) => item(i + 1, i));
+    expect(parse(plan(thirty)).success).toBe(true);
     const thirtyOne = Array.from({ length: 31 }, (_, i) => item(i + 1, Math.min(i, 29)));
-    expect(parse(response(fourShifts({ casa: shiftOf('casa', thirtyOne) }))).success).toBe(false);
+    expect(parse(plan(thirtyOne)).success).toBe(false);
+    expect(parse(plan([item(1, 0), item(1, 1)])).success).toBe(false);
   });
 
-  it('no expone el propietario', () => {
-    expect(parse({ plan: { shifts: fourShifts(), userId: uuid(7) } }).success).toBe(false);
+  it('rechaza el formato anterior (items dentro de cada turno)', () => {
+    const legacy = TRAINING_SHIFTS.map((shift) => ({ shift, enabled: true, items: [item(1, 0)] }));
+    expect(parse({ plan: { shifts: legacy } }).success).toBe(false);
+  });
+
+  it('exige items y no expone el propietario', () => {
+    expect(parse({ plan: { shifts: fourShifts() } }).success).toBe(false);
+    expect(parse({ plan: { shifts: fourShifts(), items: [], userId: uuid(7) } }).success).toBe(
+      false,
+    );
+    expect(
+      parse({ plan: { shifts: fourShifts(), items: [{ ...item(1, 0), userId: uuid(7) }] } })
+        .success,
+    ).toBe(false);
   });
 });
 

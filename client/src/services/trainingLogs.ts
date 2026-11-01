@@ -3,6 +3,7 @@ import {
   trainingLogResponseSchema,
   type TrainingLog,
   type TrainingLogInput,
+  type TrainingShift,
 } from '@dog-training/shared';
 import { apiCall, type ApiOutcome } from './api';
 
@@ -12,6 +13,8 @@ import { apiCall, type ApiOutcome } from './api';
 export interface TrainingLogFilters {
   petId?: string;
   exerciseId?: string;
+  // Solo registros de ese turno; sin él se listan todos, también los que no tienen turno.
+  shift?: TrainingShift;
   from?: string;
   to?: string;
   cursor?: string;

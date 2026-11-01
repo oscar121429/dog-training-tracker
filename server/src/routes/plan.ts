@@ -1,6 +1,6 @@
 import {
   API_ERROR_CODES,
-  MAX_PLAN_EXERCISES_PER_SHIFT,
+  MAX_PLAN_EXERCISES,
   trainingPlanInputSchema,
   type ApiErrorResponse,
   type TrainingPlanResponse,
@@ -37,7 +37,7 @@ const exerciseNotFoundError: ApiErrorResponse = {
 const planLimitError: ApiErrorResponse = {
   error: {
     code: API_ERROR_CODES.planLimitReached,
-    message: `Un turno admite como máximo ${MAX_PLAN_EXERCISES_PER_SHIFT} ejercicios`,
+    message: `El plan admite como máximo ${MAX_PLAN_EXERCISES} ejercicios`,
   },
 };
 
@@ -77,7 +77,7 @@ export const createPlanRouter = ({
   router.put<{ petId: string }>('/', requireCsrf, requireJson, async (req, res) => {
     const parsed = trainingPlanInputSchema.safeParse(req.body);
     if (!parsed.success) {
-      // Más de 30 ejercicios en un turno (y nada más): 409 en lugar del 400 genérico. No se registra
+      // Más de 30 ejercicios en el plan (y nada más): 409 en lugar del 400 genérico. No se registra
       // ningún evento de seguridad (no existe `plan_limit_reached`).
       if (isPlanLimitExceeded(parsed.error.issues)) {
         res.status(409).json(planLimitError);

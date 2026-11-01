@@ -32,25 +32,25 @@ const section = (sql: string, start: string, end: string): string => {
 const SHIFT_LIST = "('casa', 'manana', 'tarde', 'noche')";
 
 describe('migración add-training-shifts: ordenación y estructura', () => {
-  it('es la más reciente y posterior a mascotas, ejercicios y registros', () => {
+  it('es posterior a mascotas, ejercicios y registros (y ya no la más reciente: la sigue unify-plan-across-shifts)', () => {
     const files = readdirSync(MIGRATIONS_DIR)
       .filter((name) => name.endsWith('.sql'))
       .sort();
     const at = (name: string) => files.indexOf(name);
-    expect(at(FILE)).toBe(files.length - 1);
+    expect(at(FILE)).toBeGreaterThanOrEqual(0);
     expect(at('1793300000000_create-pets.sql')).toBeGreaterThanOrEqual(0);
     expect(at('1793300000000_create-pets.sql')).toBeLessThan(at(FILE));
     expect(at('1793400000000_create-exercises.sql')).toBeLessThan(at(FILE));
     expect(at('1793500000000_create-training-logs.sql')).toBeLessThan(at(FILE));
   });
 
-  it('el timestamp del nombre es numérico y mayor que el de todas las anteriores', () => {
+  it('el timestamp del nombre es numérico, único y mayor que el de las migraciones anteriores', () => {
     const stamps = readdirSync(MIGRATIONS_DIR)
       .filter((name) => name.endsWith('.sql'))
       .map((name) => Number(name.split('_')[0]));
     const own = Number(FILE.split('_')[0]);
     expect(Number.isInteger(own)).toBe(true);
-    expect(Math.max(...stamps)).toBe(own);
+    expect(Math.max(...stamps.filter((stamp) => stamp <= own))).toBe(own);
     expect(stamps.filter((stamp) => stamp === own)).toHaveLength(1);
   });
 

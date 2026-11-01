@@ -4,18 +4,20 @@ import { isRealCalendarDate } from './trainingDates.js';
 import { trainingLogSchema, trainingNotesSchema, trainingScoreSchema } from './trainingLogs.js';
 import { TRAINING_SHIFTS, trainingShiftSchema, type TrainingShift } from './trainingShifts.js';
 
-// Planificación diaria por mascota y turno (contratos compartidos por el cliente y la API).
+// Planificación diaria por mascota (contratos compartidos por el cliente y la API).
 //
-// Cada mascota tiene cuatro turnos (casa, mañana, tarde, noche), siempre en ese orden, cada uno con su
-// estado (activo o no) y una lista ordenada de hasta 30 ejercicios. Un ejercicio puede estar en varios
-// turnos de la misma mascota, pero una sola vez en cada uno. Desactivar un turno no borra su lista, y
-// quitar un ejercicio del plan no borra sus registros: el plan es solo configuración.
+// Cada mascota tiene UN solo plan: una lista ordenada de hasta 30 ejercicios, común a los cuatro turnos
+// (casa, mañana, tarde, noche). Un ejercicio se añade una vez y aparece en los cuatro turnos, en el mismo
+// orden. Lo único propio de cada turno es su estado (activo o no): desactivar un turno no borra el plan
+// ni su historial, solo impide guardar nuevas puntuaciones en él. Quitar un ejercicio del plan no borra
+// sus registros: el plan es solo configuración.
 //
 // Los registros diarios son los training_logs de siempre, con un turno opcional (`shift`). Un registro
 // con `shift: null` es un registro heredado «sin turno»: no se convierte nunca en un turno concreto. La
 // ausencia de registro significa «sin puntuar» (`log: null`), jamás una puntuación de 0.
 
-export const MAX_PLAN_EXERCISES_PER_SHIFT = 30;
+// Máximo de ejercicios del plan de una mascota, en total (no por turno).
+export const MAX_PLAN_EXERCISES = 30;
 
 const shiftOrder = (shift: TrainingShift): number => TRAINING_SHIFTS.indexOf(shift);
 
@@ -36,27 +38,35 @@ const calendarDate = (message: string) =>
   z.string({ error: message }).refine(isRealCalendarDate, { error: message });
 
 // ---------------------------------------------------------------------------------------------------
-// Petición: reemplazo completo del plan (PUT). El orden de `exerciseIds` es el orden del turno.
+// Estado de cada turno (petición y respuesta): solo si está activo. La lista de ejercicios es común.
 // ---------------------------------------------------------------------------------------------------
 
-export const trainingPlanShiftInputSchema = z.strictObject({
+export const trainingPlanShiftSchema = z.strictObject({
   shift: trainingShiftSchema,
   enabled: z.boolean({ error: 'El estado del turno no es válido' }),
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Petición: reemplazo completo del plan (PUT). El orden de `exerciseIds` es el orden común a los cuatro
+// turnos.
+// ---------------------------------------------------------------------------------------------------
+
+export const trainingPlanShiftInputSchema = trainingPlanShiftSchema;
+
+// Objeto estricto (nada de userId ni de campos desconocidos). `exerciseIds`: como máximo 30 en total y sin
+// repetir. `shifts`: los cuatro turnos exactamente una vez; se devuelven siempre en el orden de
+// presentación, venga como venga en la petición.
+export const trainingPlanInputSchema = z.strictObject({
   exerciseIds: z
     .array(z.uuid({ error: 'El ejercicio no es válido' }), {
       error: 'Los ejercicios no son válidos',
     })
-    .max(MAX_PLAN_EXERCISES_PER_SHIFT, {
-      error: `Un turno admite como máximo ${MAX_PLAN_EXERCISES_PER_SHIFT} ejercicios`,
+    .max(MAX_PLAN_EXERCISES, {
+      error: `El plan admite como máximo ${MAX_PLAN_EXERCISES} ejercicios`,
     })
-    .refine(hasUniqueValues, { error: 'Un ejercicio no puede repetirse en el mismo turno' }),
-});
-
-// Objeto estricto (nada de userId ni de turnos desconocidos). Debe traer los cuatro turnos exactamente
-// una vez; se devuelven siempre en el orden de presentación, venga como venga en la petición.
-export const trainingPlanInputSchema = z.strictObject({
+    .refine(hasUniqueValues, { error: 'Un ejercicio no puede repetirse en el plan' }),
   shifts: z
-    .array(trainingPlanShiftInputSchema, { error: 'Los turnos no son válidos' })
+    .array(trainingPlanShiftSchema, { error: 'Los turnos no son válidos' })
     .refine(hasEachShiftOnce, { error: 'El plan debe incluir los cuatro turnos, sin repetirlos' })
     .transform((shifts) => [...shifts].sort((a, b) => shiftOrder(a.shift) - shiftOrder(b.shift))),
 });
@@ -71,24 +81,26 @@ export type TrainingPlanData = z.output<typeof trainingPlanInputSchema>;
 
 export const trainingPlanItemSchema = z.strictObject({
   id: z.uuid(),
-  // Posición en el turno (0 es el primero).
+  // Posición en el plan común (0 es el primero).
   position: z
     .int()
     .min(0)
-    .max(MAX_PLAN_EXERCISES_PER_SHIFT - 1),
+    .max(MAX_PLAN_EXERCISES - 1),
   exercise: exerciseSchema,
 });
 
-export const trainingPlanShiftSchema = z.strictObject({
-  shift: trainingShiftSchema,
-  enabled: z.boolean(),
-  // Ordenados por posición (estrictamente creciente) y sin repetir ejercicio. Se conservan aunque el
-  // turno esté desactivado.
+export const trainingPlanSchema = z.strictObject({
+  // Los cuatro turnos, en orden y cada uno con su estado. Se conservan aunque estén desactivados.
+  shifts: z.array(trainingPlanShiftSchema).refine(isInFixedOrder, {
+    error: 'El plan debe incluir los cuatro turnos en orden: casa, mañana, tarde y noche',
+  }),
+  // Los ejercicios comunes a los cuatro turnos: ordenados por posición (estrictamente creciente), como
+  // máximo 30 y sin repetir ejercicio.
   items: z
     .array(trainingPlanItemSchema)
-    .max(MAX_PLAN_EXERCISES_PER_SHIFT)
+    .max(MAX_PLAN_EXERCISES)
     .refine((items) => hasUniqueValues(items.map((item) => item.exercise.id)), {
-      error: 'Un ejercicio no puede repetirse en el mismo turno',
+      error: 'Un ejercicio no puede repetirse en el plan',
     })
     .refine(
       (items) =>
@@ -97,12 +109,6 @@ export const trainingPlanShiftSchema = z.strictObject({
         error: 'Las posiciones deben ser crecientes',
       },
     ),
-});
-
-export const trainingPlanSchema = z.strictObject({
-  shifts: z.array(trainingPlanShiftSchema).refine(isInFixedOrder, {
-    error: 'El plan debe incluir los cuatro turnos en orden: casa, mañana, tarde y noche',
-  }),
 });
 
 export const trainingPlanResponseSchema = z.strictObject({ plan: trainingPlanSchema });
@@ -139,7 +145,7 @@ export const trainingDayQuerySchema = z.strictObject({
 export const trainingDayEntrySchema = z
   .strictObject({
     exercise: exerciseSchema,
-    // false: el ejercicio ya no está en el plan de este turno y solo aparece porque tiene un registro.
+    // false: el ejercicio ya no está en el plan y solo aparece porque tiene un registro en este turno.
     planned: z.boolean(),
     // Último nivel que esta mascota usó con este ejercicio; null si no hay ninguno.
     suggestedLevelId: z.uuid().nullable(),
@@ -156,7 +162,7 @@ export const trainingDayEntrySchema = z
 export const trainingDayShiftSchema = z
   .strictObject({
     shift: trainingShiftSchema,
-    // Un turno desactivado se devuelve igualmente, con su plan y sus registros del día.
+    // Un turno desactivado se devuelve igualmente, con los ejercicios del plan y sus registros del día.
     enabled: z.boolean(),
     entries: z.array(trainingDayEntrySchema),
   })

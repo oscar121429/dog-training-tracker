@@ -1,8 +1,14 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { TrainingLog } from '@dog-training/shared';
+import {
+  TRAINING_SHIFTS,
+  TRAINING_SHIFT_LABELS,
+  type TrainingLog,
+  type TrainingShift,
+} from '@dog-training/shared';
 import { useAuth } from '../auth/AuthContext';
 import { useRemote } from '../auth/useRemote';
+import { usePetsAndExercises } from '../auth/usePetsAndExercises';
 import {
   describeLog,
   formatLevel,
@@ -11,14 +17,13 @@ import {
   scoreDescription,
 } from '../lib/trainingFormat';
 import { originState } from '../lib/navigation';
-import { listExercises } from '../services/exercises';
-import { listPets } from '../services/pets';
 import {
   deleteTrainingLog,
   listTrainingLogs,
   type TrainingLogFilters,
   type TrainingLogPage,
 } from '../services/trainingLogs';
+import { LogShiftBadge } from './ShiftBadge';
 import { Alert, SelectField, TextField, linkClass, secondaryButtonClass } from './ui';
 
 // Historial de sesiones de entrenamiento: listado paginado ("Cargar más") con las acciones de ver,
@@ -41,14 +46,19 @@ interface TrainingHistoryProps {
 interface Filters {
   petId: string;
   exerciseId: string;
+  shift: TrainingShift | '';
   from: string;
   to: string;
 }
 
-const NO_FILTERS: Filters = { petId: '', exerciseId: '', from: '', to: '' };
+const NO_FILTERS: Filters = { petId: '', exerciseId: '', shift: '', from: '', to: '' };
 
 const hasFilters = (filters: Filters): boolean =>
-  filters.petId !== '' || filters.exerciseId !== '' || filters.from !== '' || filters.to !== '';
+  filters.petId !== '' ||
+  filters.exerciseId !== '' ||
+  filters.shift !== '' ||
+  filters.from !== '' ||
+  filters.to !== '';
 
 const FiltersBar = ({
   filters,
@@ -57,17 +67,16 @@ const FiltersBar = ({
   filters: Filters;
   onChange: (filters: Filters) => void;
 }) => {
-  const pets = useRemote(listPets, 'history-pets');
-  const exercises = useRemote(listExercises, 'history-exercises');
-  const petOptions = pets.state.status === 'ready' ? pets.state.data : [];
-  const exerciseOptions = exercises.state.status === 'ready' ? exercises.state.data : [];
+  const { pets, exercises } = usePetsAndExercises();
+  const petOptions = pets.status === 'ready' ? pets.data : [];
+  const exerciseOptions = exercises.status === 'ready' ? exercises.data : [];
   const set = (patch: Partial<Filters>) => onChange({ ...filters, ...patch });
   const active = hasFilters(filters);
 
   return (
     <form
       aria-label="Filtros del historial"
-      className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5"
       onSubmit={(event) => event.preventDefault()}
     >
       <SelectField
@@ -96,6 +105,21 @@ const FiltersBar = ({
           </option>
         ))}
       </SelectField>
+      <SelectField
+        id="filter-shift"
+        label="Turno"
+        value={filters.shift}
+        onChange={(event) =>
+          set({ shift: TRAINING_SHIFTS.find((shift) => shift === event.target.value) ?? '' })
+        }
+      >
+        <option value="">Todos</option>
+        {TRAINING_SHIFTS.map((shift) => (
+          <option key={shift} value={shift}>
+            {TRAINING_SHIFT_LABELS[shift]}
+          </option>
+        ))}
+      </SelectField>
       <TextField
         id="filter-from"
         label="Desde"
@@ -110,7 +134,7 @@ const FiltersBar = ({
         value={filters.to}
         onChange={(event) => set({ to: event.target.value })}
       />
-      <div className="sm:col-span-2 lg:col-span-4">
+      <div className="sm:col-span-2 lg:col-span-5">
         <button
           type="button"
           disabled={!active}
@@ -211,8 +235,9 @@ const LogItem = ({
   <li className="rounded-xl border border-slate-200 bg-white p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <p className="font-semibold">
+        <p className="flex flex-wrap items-center gap-2 font-semibold">
           <time dateTime={log.trainedOn}>{formatTrainedOn(log.trainedOn)}</time>
+          <LogShiftBadge shift={log.shift} />
         </p>
         <p className="mt-0.5 text-sm text-slate-700">
           {[showPet ? log.petName : null, showExercise ? log.exerciseName : null, formatLevel(log)]
@@ -274,6 +299,7 @@ export const TrainingHistory = ({
       : filters.exerciseId !== ''
         ? { exerciseId: filters.exerciseId }
         : {}),
+    ...(filters.shift !== '' ? { shift: filters.shift } : {}),
     ...(filters.from !== '' ? { from: filters.from } : {}),
     ...(filters.to !== '' ? { to: filters.to } : {}),
   };

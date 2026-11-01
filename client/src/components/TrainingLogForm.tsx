@@ -2,8 +2,6 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   TRAINING_LOG_NOTES_MAX_LENGTH,
-  TRAINING_SCORES,
-  TRAINING_SCORE_DESCRIPTIONS,
   trainingDateIssue,
   trainingDateRange,
   trainingLogEditSchema,
@@ -13,11 +11,11 @@ import {
   type TrainingLog,
   type TrainingLogInput,
 } from '@dog-training/shared';
-import { useRemote } from '../auth/useRemote';
+import { usePetsAndExercises } from '../auth/usePetsAndExercises';
 import { DIFFICULTY_LABELS } from '../lib/exerciseFormat';
-import { listExercises } from '../services/exercises';
-import { listPets } from '../services/pets';
 import type { FieldErrors } from '../services/api';
+import { ScoreInput } from './ScoreInput';
+import { LogShiftBadge } from './ShiftBadge';
 import {
   Alert,
   SelectField,
@@ -44,36 +42,28 @@ interface TrainingLogFormProps {
 
 // Carga las mascotas y el catálogo de ejercicios accesibles y, cuando están, muestra el formulario.
 export const TrainingLogForm = (props: TrainingLogFormProps) => {
-  const pets = useRemote(listPets, 'pets');
-  const exercises = useRemote(listExercises, 'exercises');
+  const { state, reload } = usePetsAndExercises();
 
-  if (pets.state.status === 'loading' || exercises.state.status === 'loading') {
+  if (state.status === 'loading') {
     return (
       <p className="py-10 text-center text-slate-600" role="status">
         Cargando mascotas y ejercicios…
       </p>
     );
   }
-  if (pets.state.status !== 'ready' || exercises.state.status !== 'ready') {
+  if (state.status !== 'ready') {
     return (
       <div className="space-y-4">
         <Alert tone="error">
           No hemos podido cargar las mascotas y los ejercicios. Inténtalo de nuevo.
         </Alert>
-        <button
-          type="button"
-          className={secondaryButtonClass}
-          onClick={() => {
-            pets.reload();
-            exercises.reload();
-          }}
-        >
+        <button type="button" className={secondaryButtonClass} onClick={reload}>
           Reintentar
         </button>
       </div>
     );
   }
-  if (pets.state.data.length === 0) {
+  if (state.data.pets.length === 0) {
     return (
       <div className="space-y-4">
         <Alert tone="info">Para registrar una sesión primero tienes que añadir una mascota.</Alert>
@@ -83,7 +73,7 @@ export const TrainingLogForm = (props: TrainingLogFormProps) => {
       </div>
     );
   }
-  return <LoadedForm {...props} pets={pets.state.data} exercises={exercises.state.data} />;
+  return <LoadedForm {...props} pets={state.data.pets} exercises={state.data.exercises} />;
 };
 
 const LoadedForm = ({
@@ -120,6 +110,12 @@ const LoadedForm = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // Registro con turno: mascota, ejercicio, fecha y turno son inmutables (solo se pueden cambiar el nivel,
+  // la puntuación y las observaciones). El servidor lo exige; aquí además se bloquean los controles y, al
+  // enviar, se usan SIEMPRE los valores guardados, no los de los controles.
+  const shiftLog = initial !== undefined && initial.shift !== null ? initial : undefined;
+  const lockedHint = 'No se puede cambiar en un registro con turno.';
+
   const selectedExercise = exercises.find((exercise) => exercise.id === exerciseId);
   const range = trainingDateRange();
   const isOldSession = initial !== undefined && initial.trainedOn < range.min;
@@ -140,10 +136,16 @@ const LoadedForm = ({
     if (score === null) found.score = 'Selecciona una puntuación';
 
     // Misma validación que el servidor (esquema compartido). El servidor la repite siempre.
-    const input = { petId, levelId, trainedOn, score: score ?? Number.NaN, notes };
+    const input = {
+      petId: shiftLog?.petId ?? petId,
+      levelId,
+      trainedOn: shiftLog?.trainedOn ?? trainedOn,
+      score: score ?? Number.NaN,
+      notes,
+    };
     // Al editar, el intervalo de fechas solo se exige si la fecha cambia (así se puede corregir una
     // sesión de más de 30 días sin falsear su fecha); el servidor aplica la misma regla.
-    const dateChanged = initial === undefined || trainedOn !== initial.trainedOn;
+    const dateChanged = initial === undefined || input.trainedOn !== initial.trainedOn;
     const parsed = (
       initial === undefined ? trainingLogInputSchema : trainingLogEditSchema
     ).safeParse(input);
@@ -153,7 +155,7 @@ const LoadedForm = ({
         if (found[field] === undefined) found[field] = issue.message;
       }
     } else if (initial !== undefined && dateChanged) {
-      const dateIssue = trainingDateIssue(trainedOn);
+      const dateIssue = trainingDateIssue(input.trainedOn);
       if (dateIssue !== null) found.trainedOn = dateIssue;
     }
     if (Object.keys(found).length > 0) {
@@ -181,10 +183,25 @@ const LoadedForm = ({
 
   return (
     <form className="space-y-5" noValidate onSubmit={(event) => void submit(event)}>
+      {shiftLog !== undefined && (
+        <Alert tone="info">
+          <p className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">Turno:</span>
+            <LogShiftBadge shift={shiftLog.shift} />
+          </p>
+          <p className="mt-1">
+            En un registro con turno solo se pueden cambiar el nivel, la puntuación y las
+            observaciones.
+          </p>
+        </Alert>
+      )}
+
       <SelectField
         id="log-pet"
         label="Mascota *"
-        value={petId}
+        value={shiftLog?.petId ?? petId}
+        disabled={shiftLog !== undefined}
+        hint={shiftLog !== undefined ? lockedHint : undefined}
         error={error('petId')}
         onChange={(event) => setPetId(event.target.value)}
       >
@@ -201,6 +218,8 @@ const LoadedForm = ({
           id="log-exercise"
           label="Ejercicio *"
           value={exerciseId}
+          disabled={shiftLog !== undefined}
+          hint={shiftLog !== undefined ? lockedHint : undefined}
           error={error('exerciseId')}
           onChange={(event) => changeExercise(event.target.value)}
         >
@@ -247,45 +266,26 @@ const LoadedForm = ({
         type="date"
         min={isOldSession ? (initial?.trainedOn ?? range.min) : range.min}
         max={range.max}
-        value={trainedOn}
+        value={shiftLog?.trainedOn ?? trainedOn}
+        disabled={shiftLog !== undefined}
         hint={
-          isOldSession
-            ? 'Esta sesión tiene más de 30 días: puedes editar la puntuación y las observaciones sin cambiar la fecha. Si la cambias, debe estar entre hoy y los últimos 30 días.'
-            : 'Puedes registrar sesiones de hoy y de los últimos 30 días.'
+          shiftLog !== undefined
+            ? lockedHint
+            : isOldSession
+              ? 'Esta sesión tiene más de 30 días: puedes editar la puntuación y las observaciones sin cambiar la fecha. Si la cambias, debe estar entre hoy y los últimos 30 días.'
+              : 'Puedes registrar sesiones de hoy y de los últimos 30 días.'
         }
         error={error('trainedOn')}
         onChange={(event) => setTrainedOn(event.target.value)}
       />
 
-      <fieldset
-        aria-describedby={error('score') ? 'log-score-error' : undefined}
-        className="space-y-2"
-      >
-        <legend className="text-sm font-medium text-slate-700">Puntuación *</legend>
-        {TRAINING_SCORES.map((value) => (
-          <label
-            key={value}
-            className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 px-3 py-2 has-[:checked]:border-slate-900 has-[:checked]:bg-slate-50"
-          >
-            <input
-              type="radio"
-              name="log-score"
-              value={value}
-              checked={score === value}
-              onChange={() => setScore(value)}
-              className="mt-1"
-            />
-            <span>
-              <span className="font-semibold">{value}</span> — {TRAINING_SCORE_DESCRIPTIONS[value]}
-            </span>
-          </label>
-        ))}
-        {error('score') && (
-          <p id="log-score-error" className="text-sm text-red-700">
-            {error('score')}
-          </p>
-        )}
-      </fieldset>
+      <ScoreInput
+        name="log-score"
+        legend="Puntuación *"
+        value={score}
+        error={error('score')}
+        onChange={setScore}
+      />
 
       <TextAreaField
         id="log-notes"

@@ -77,108 +77,181 @@ const itemFields = (itemId: string, exerciseId: string, name: string, position: 
   ex_levels: levels,
 });
 
+const ALL_SHIFTS = ['casa', 'manana', 'tarde', 'noche'] as const;
+
+const shiftRow = (shift: TrainingShift, enabled = true) => ({ shift, enabled });
+const fourShiftRows = (disabled: TrainingShift[] = []) =>
+  ALL_SHIFTS.map((shift) => shiftRow(shift, !disabled.includes(shift)));
+
 describe('planRepository.getPlan', () => {
-  it('hace una única consulta parametrizada que filtra por usuario y mascota', async () => {
-    const { pool, statements } = fakePool([{ rows: [planRow('casa')] }]);
+  // Una transacción de solo lectura: BEGIN, SET TRANSACTION, turnos, lista y COMMIT.
+  const readResponses = (shiftRows: unknown[], itemRows: unknown[] = []): Response[] => [
+    { rows: [] }, // SET TRANSACTION
+    { rows: shiftRows },
+    { rows: itemRows },
+  ];
+
+  it('lee en una única instantánea de solo lectura, con consultas parametrizadas por usuario y mascota', async () => {
+    const { pool, statements } = fakePool(readResponses(fourShiftRows()));
     await createPlanRepository(pool).getPlan(USER, PET);
 
-    expect(statements).toHaveLength(1);
-    const [{ text, values } = { text: '', values: [] }] = statements;
-    expect(text).toMatch(/p\.id = \$2 AND p\.user_id = \$1/);
-    expect(text).toMatch(/FROM pet_plan_items WHERE pet_id = \$2 AND user_id = \$1/);
-    expect(text).toMatch(/unnest\(\$3::text\[\]\) AS s \(shift\)/);
-    expect(values).toEqual([USER, PET, ['casa', 'manana', 'tarde', 'noche']]);
-    expect(text).not.toContain(USER);
-    expect(text).not.toContain(PET);
-  });
-
-  it('devuelve null si la mascota no es del usuario o no existe (sin filas)', async () => {
-    const { pool } = fakePool([{ rows: [] }]);
-    expect(await createPlanRepository(pool).getPlan(USER, PET)).toBeNull();
-  });
-
-  it('devuelve los cuatro turnos en orden, con su estado y sus ejercicios por posición', async () => {
-    const { pool } = fakePool([
-      {
-        rows: [
-          planRow('casa', itemFields(ITEM_B, EX_B, 'Quieto', 0)),
-          planRow('casa', itemFields(ITEM_A, EX_A, 'Sentado', 1)),
-          planRow('manana', {}, false),
-          planRow('tarde'),
-          planRow('noche', itemFields(ITEM_A, EX_A, 'Sentado', 0)),
-        ],
-      },
+    expect(statements.map((s) => s.text).slice(0, 2)).toEqual([
+      'BEGIN',
+      'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY',
     ]);
+    expect(statements.map((s) => s.text).slice(-1)).toEqual(['COMMIT']);
+
+    const [, , shifts, items] = statements;
+    expect(shifts?.text).toMatch(/p\.id = \$2 AND p\.user_id = \$1/);
+    expect(shifts?.text).toMatch(/unnest\(\$3::text\[\]\) AS s \(shift\)/);
+    expect(shifts?.values).toEqual([USER, PET, ['casa', 'manana', 'tarde', 'noche']]);
+    expect(items?.text).toMatch(/FROM pet_plan_items i/);
+    expect(items?.text).toMatch(/WHERE i\.pet_id = \$2 AND i\.user_id = \$1/);
+    expect(items?.text).toMatch(/ORDER BY i\.position/);
+    expect(items?.values).toEqual([USER, PET]);
+    for (const statement of [shifts, items]) {
+      expect(statement?.text).not.toContain(USER);
+      expect(statement?.text).not.toContain(PET);
+      expect(statement?.text).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/);
+    }
+  });
+
+  it('la lista se lee sin filtrar ni multiplicar por turno (una sola fila por ejercicio)', async () => {
+    const { pool, statements } = fakePool(readResponses(fourShiftRows()));
+    await createPlanRepository(pool).getPlan(USER, PET);
+    const items = statements[3]?.text ?? '';
+    expect(items).not.toMatch(/\bshift\b/);
+    expect(items).not.toMatch(/CROSS JOIN/);
+  });
+
+  it('devuelve null sin leer la lista si la mascota no es del usuario o no existe (sin filas)', async () => {
+    const { pool, statements } = fakePool(readResponses([]));
+    expect(await createPlanRepository(pool).getPlan(USER, PET)).toBeNull();
+    expect(statements.filter((s) => s.text.includes('pet_plan_items'))).toHaveLength(0);
+    expect(statements.map((s) => s.text).slice(-1)).toEqual(['COMMIT']);
+  });
+
+  it('plan vacío: los cuatro turnos activos y ninguna lista', async () => {
+    const { pool } = fakePool(readResponses(fourShiftRows()));
+    const plan = await createPlanRepository(pool).getPlan(USER, PET);
+    expect(plan).toEqual({ shifts: fourShiftRows(), items: [] });
+    expect(trainingPlanSchema.safeParse(plan).success).toBe(true);
+  });
+
+  it('plan con ejercicios: una lista común por posición y el estado de cada turno', async () => {
+    const { pool } = fakePool(
+      readResponses(fourShiftRows(['manana']), [
+        itemFields(ITEM_B, EX_B, 'Quieto', 0),
+        itemFields(ITEM_A, EX_A, 'Sentado', 1),
+      ]),
+    );
     const plan = await createPlanRepository(pool).getPlan(USER, PET);
 
     expect(plan?.shifts.map((s) => s.shift)).toEqual(['casa', 'manana', 'tarde', 'noche']);
     expect(plan?.shifts.map((s) => s.enabled)).toEqual([true, false, true, true]);
-    expect(plan?.shifts.map((s) => s.items.map((i) => i.exercise.name))).toEqual([
-      ['Quieto', 'Sentado'],
-      [],
-      [],
-      ['Sentado'],
+    expect(plan?.items.map((i) => [i.position, i.exercise.name])).toEqual([
+      [0, 'Quieto'],
+      [1, 'Sentado'],
     ]);
-    expect(plan?.shifts[0]?.items.map((i) => i.position)).toEqual([0, 1]);
+    expect(plan?.items[0]?.id).toBe(ITEM_B);
     // Cumple el contrato compartido y no expone el propietario.
     expect(trainingPlanSchema.safeParse(plan).success).toBe(true);
     expect(JSON.stringify(plan)).not.toContain(USER);
+    // Los turnos solo llevan su estado: la lista no se repite por turno.
+    for (const shift of plan?.shifts ?? []) expect(shift).not.toHaveProperty('items');
+  });
+
+  it('los cuatro estados son independientes: todas las combinaciones se reflejan tal cual', async () => {
+    for (const disabled of [
+      [],
+      ['casa'],
+      ['tarde', 'noche'],
+      [...ALL_SHIFTS],
+    ] as TrainingShift[][]) {
+      const { pool } = fakePool(
+        readResponses(fourShiftRows(disabled), [itemFields(ITEM_A, EX_A, 'Sentado', 0)]),
+      );
+      const plan = await createPlanRepository(pool).getPlan(USER, PET);
+      expect(plan?.shifts.filter((s) => !s.enabled).map((s) => s.shift)).toEqual(disabled);
+      // Desactivar turnos no quita ejercicios.
+      expect(plan?.items).toHaveLength(1);
+    }
   });
 
   it('aunque falten filas de algún turno, devuelve siempre los cuatro (activos por defecto)', async () => {
-    const { pool } = fakePool([{ rows: [planRow('tarde', {}, false)] }]);
+    const { pool } = fakePool(readResponses([shiftRow('tarde', false)]));
     const plan = await createPlanRepository(pool).getPlan(USER, PET);
-
-    expect(plan?.shifts.map((s) => [s.shift, s.enabled, s.items.length])).toEqual([
-      ['casa', true, 0],
-      ['manana', true, 0],
-      ['tarde', false, 0],
-      ['noche', true, 0],
+    expect(plan?.shifts.map((s) => [s.shift, s.enabled])).toEqual([
+      ['casa', true],
+      ['manana', true],
+      ['tarde', false],
+      ['noche', true],
     ]);
+  });
+
+  it('descarta una fila sin ejercicio (no accesible) en lugar de romper', async () => {
+    const { pool } = fakePool(
+      readResponses(fourShiftRows(), [
+        { ...itemFields(ITEM_A, EX_A, 'Sentado', 0), ex_id: null },
+        itemFields(ITEM_B, EX_B, 'Quieto', 1),
+      ]),
+    );
+    const plan = await createPlanRepository(pool).getPlan(USER, PET);
+    expect(plan?.items.map((i) => i.exercise.name)).toEqual(['Quieto']);
+  });
+
+  it('un fallo de la base de datos deshace la transacción y se propaga', async () => {
+    const failure = new Error('fallo simulado');
+    const { pool, statements, release } = fakePool([{ rows: [] }, failure]);
+    await expect(createPlanRepository(pool).getPlan(USER, PET)).rejects.toBe(failure);
+    expect(statements.map((s) => s.text).slice(-1)).toEqual(['ROLLBACK']);
+    expect(release).toHaveBeenCalledTimes(1);
   });
 });
 
-const input = (overrides: Partial<Record<TrainingShift, string[]>> = {}): TrainingPlanData => ({
-  shifts: (['casa', 'manana', 'tarde', 'noche'] as const).map((shift) => ({
-    shift,
-    enabled: shift !== 'tarde',
-    exerciseIds: overrides[shift] ?? [],
-  })),
+const input = (
+  exerciseIds: string[] = [],
+  disabled: TrainingShift[] = ['tarde'],
+): TrainingPlanData => ({
+  exerciseIds,
+  shifts: ALL_SHIFTS.map((shift) => ({ shift, enabled: !disabled.includes(shift) })),
 });
 
 const controlStatements = (statements: Array<{ text: string }>): string[] =>
   statements.map((s) => s.text).filter((text) => /^(BEGIN|COMMIT|ROLLBACK)$/.test(text));
 
 describe('planRepository.replacePlan', () => {
+  const planReads = (): Response[] => [
+    { rows: fourShiftRows() }, // turnos
+    { rows: [] }, // lista
+  ];
   const okResponses = (accessibleCount: number): Response[] => [
     { rows: [{ '?column?': 1 }] }, // bloqueo de la mascota
     ...(accessibleCount > 0 ? [{ rows: Array(accessibleCount).fill({ id: 'x' }) }] : []),
     { rows: [], rowCount: 4 }, // turnos
     { rows: [], rowCount: 0 }, // elementos
     { rows: [], rowCount: 0 }, // borrado
-    { rows: [planRow('casa'), planRow('manana')] }, // lectura final
+    ...planReads(), // lectura final
   ];
+
+  const kind = (text: string): string =>
+    [
+      ['BEGIN', /^BEGIN$/],
+      ['lock-pet', /^SELECT 1 FROM pets\s.*FOR UPDATE/s],
+      ['check-exercises', /^SELECT id FROM exercises\s.*FOR KEY SHARE/s],
+      ['upsert-shifts', /^INSERT INTO pet_training_shifts/],
+      ['upsert-items', /^INSERT INTO pet_plan_items/],
+      ['delete-items', /^DELETE FROM pet_plan_items/],
+      ['read-shifts', /^\s*SELECT s\.shift/],
+      ['read-items', /^\s*SELECT i\.id AS item_id/],
+      ['COMMIT', /^COMMIT$/],
+    ].find(([, pattern]) => (pattern as RegExp).test(text))?.[0] as string;
 
   it('ejecuta en una transacción, en orden: bloqueo, comprobación, turnos, elementos, borrado, lectura', async () => {
     const { pool, statements, release } = fakePool(okResponses(2));
-    const result = await createPlanRepository(pool).replacePlan(
-      USER,
-      PET,
-      input({ casa: [EX_A, EX_B], noche: [EX_B] }),
-    );
+    const result = await createPlanRepository(pool).replacePlan(USER, PET, input([EX_A, EX_B]));
 
     expect(result.replaced).toBe(true);
-    const kind = (text: string): string =>
-      [
-        ['BEGIN', /^BEGIN$/],
-        ['lock-pet', /^SELECT 1 FROM pets\s.*FOR UPDATE/s],
-        ['check-exercises', /^SELECT id FROM exercises\s.*FOR KEY SHARE/s],
-        ['upsert-shifts', /^INSERT INTO pet_training_shifts/],
-        ['upsert-items', /^INSERT INTO pet_plan_items/],
-        ['delete-items', /^DELETE FROM pet_plan_items/],
-        ['read-plan', /^\s*SELECT s\.shift/],
-        ['COMMIT', /^COMMIT$/],
-      ].find(([, pattern]) => (pattern as RegExp).test(text))?.[0] as string;
     expect(statements.map((s) => kind(s.text))).toEqual([
       'BEGIN',
       'lock-pet',
@@ -186,7 +259,8 @@ describe('planRepository.replacePlan', () => {
       'upsert-shifts',
       'upsert-items',
       'delete-items',
-      'read-plan',
+      'read-shifts',
+      'read-items',
       'COMMIT',
     ]);
     expect(statements[1]?.text).toMatch(/FOR UPDATE/);
@@ -194,30 +268,53 @@ describe('planRepository.replacePlan', () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 
-  it('guarda el orden manual: la posición es el índice dentro de cada turno', async () => {
+  it('devuelve el plan guardado con el contrato compartido', async () => {
+    const { pool } = fakePool([
+      { rows: [{ '?column?': 1 }] },
+      { rows: [{ id: EX_A }, { id: EX_B }] },
+      { rows: [], rowCount: 4 },
+      { rows: [], rowCount: 2 },
+      { rows: [], rowCount: 0 },
+      { rows: fourShiftRows(['tarde']) },
+      { rows: [itemFields(ITEM_B, EX_B, 'Quieto', 0), itemFields(ITEM_A, EX_A, 'Sentado', 1)] },
+    ]);
+    const result = await createPlanRepository(pool).replacePlan(USER, PET, input([EX_B, EX_A]));
+    expect(result.replaced).toBe(true);
+    if (result.replaced) {
+      expect(trainingPlanSchema.safeParse(result.plan).success).toBe(true);
+      expect(result.plan.items.map((i) => i.exercise.name)).toEqual(['Quieto', 'Sentado']);
+      expect(result.plan.shifts.map((s) => s.enabled)).toEqual([true, true, false, true]);
+    }
+  });
+
+  it('guarda el orden común: la posición es el índice en exerciseIds, una sola fila por ejercicio', async () => {
     const { pool, statements } = fakePool(okResponses(2));
-    await createPlanRepository(pool).replacePlan(
-      USER,
-      PET,
-      input({ casa: [EX_B, EX_A], noche: [EX_B] }),
-    );
+    await createPlanRepository(pool).replacePlan(USER, PET, input([EX_B, EX_A]));
 
     const items = statements.find((s) => s.text.includes('INSERT INTO pet_plan_items'));
-    expect(items?.values).toEqual([
-      USER,
-      PET,
-      ['casa', 'casa', 'noche'],
-      [EX_B, EX_A, EX_B],
-      [0, 1, 0],
-    ]);
-    // El mismo ejercicio en varios turnos se comprueba una sola vez.
+    expect(items?.values).toEqual([USER, PET, [EX_B, EX_A], [0, 1]]);
+    // Sin turno: no se crean copias por turno.
+    expect(items?.text).not.toMatch(/\bshift\b/);
+    // Árbitro no diferible (pet_id, exercise_id); la posición, diferible, se comprueba al confirmar.
+    expect(items?.text).toMatch(/ON CONFLICT \(pet_id, exercise_id\)/);
+    expect(items?.text).toMatch(/DO UPDATE SET position = EXCLUDED\.position/);
     const check = statements.find((s) => s.text.includes('FOR KEY SHARE'));
     expect(check?.values).toEqual([USER, [EX_B, EX_A]]);
-    // La resolución de conflictos usa el árbitro no diferible y el borrado recibe la misma lista.
-    expect(items?.text).toMatch(/ON CONFLICT \(pet_id, shift, exercise_id\)/);
     const removal = statements.find((s) => s.text.includes('DELETE FROM pet_plan_items'));
-    expect(removal?.values).toEqual([USER, PET, ['casa', 'casa', 'noche'], [EX_B, EX_A, EX_B]]);
+    expect(removal?.values).toEqual([USER, PET, [EX_B, EX_A]]);
     expect(removal?.text).toMatch(/p\.pet_id = \$2 AND p\.user_id = \$1/);
+    expect(removal?.text).toMatch(/NOT \(p\.exercise_id = ANY\(\$3::uuid\[\]\)\)/);
+  });
+
+  it('un plan con 30 ejercicios genera 30 posiciones, de 0 a 29', async () => {
+    const thirty = Array.from(
+      { length: 30 },
+      (_, i) => `7a1f3b0e-2c0a-4a43-8d57-${String(i).padStart(12, '0')}`,
+    );
+    const { pool, statements } = fakePool(okResponses(30));
+    await createPlanRepository(pool).replacePlan(USER, PET, input(thirty));
+    const items = statements.find((s) => s.text.includes('INSERT INTO pet_plan_items'));
+    expect(items?.values?.[3]).toEqual(Array.from({ length: 30 }, (_, i) => i));
   });
 
   it('actualiza el estado de los cuatro turnos y solo toca updated_at si cambia', async () => {
@@ -235,25 +332,42 @@ describe('planRepository.replacePlan', () => {
     expect(shifts?.text).toMatch(/IS DISTINCT FROM EXCLUDED\.enabled/);
   });
 
-  it('un plan sin ejercicios no comprueba ejercicios y vacía las listas', async () => {
+  it('cada combinación de estados se envía tal cual, también con todos los turnos desactivados', async () => {
+    for (const disabled of [
+      [],
+      ['casa'],
+      ['manana', 'noche'],
+      [...ALL_SHIFTS],
+    ] as TrainingShift[][]) {
+      const { pool, statements } = fakePool(okResponses(1));
+      await createPlanRepository(pool).replacePlan(USER, PET, input([EX_A], disabled));
+      const shifts = statements.find((s) => s.text.includes('INSERT INTO pet_training_shifts'));
+      expect(shifts?.values?.[3]).toEqual(ALL_SHIFTS.map((shift) => !disabled.includes(shift)));
+      // Desactivar turnos no toca la lista de ejercicios.
+      const items = statements.find((s) => s.text.includes('INSERT INTO pet_plan_items'));
+      expect(items?.values?.[2]).toEqual([EX_A]);
+    }
+  });
+
+  it('un plan sin ejercicios no comprueba ejercicios y vacía la lista', async () => {
     const { pool, statements } = fakePool(okResponses(0));
     await createPlanRepository(pool).replacePlan(USER, PET, input());
 
     expect(statements.some((s) => s.text.includes('FOR KEY SHARE'))).toBe(false);
     const removal = statements.find((s) => s.text.includes('DELETE FROM pet_plan_items'));
-    expect(removal?.values).toEqual([USER, PET, [], []]);
+    expect(removal?.values).toEqual([USER, PET, []]);
   });
 
   it('no toca nunca el historial de entrenamientos', async () => {
     const { pool, statements } = fakePool(okResponses(1));
-    await createPlanRepository(pool).replacePlan(USER, PET, input({ casa: [EX_A] }));
+    await createPlanRepository(pool).replacePlan(USER, PET, input([EX_A]));
 
     expect(statements.some((s) => /training_logs/i.test(s.text))).toBe(false);
   });
 
   it('mascota ajena o inexistente: no escribe nada y lo indica', async () => {
     const { pool, statements } = fakePool([{ rows: [], rowCount: 0 }]);
-    const result = await createPlanRepository(pool).replacePlan(USER, PET, input({ casa: [EX_A] }));
+    const result = await createPlanRepository(pool).replacePlan(USER, PET, input([EX_A]));
 
     expect(result).toEqual({ replaced: false, reason: 'pet_not_found' });
     expect(statements.some((s) => /INSERT|DELETE/.test(s.text))).toBe(false);
@@ -264,14 +378,12 @@ describe('planRepository.replacePlan', () => {
       { rows: [{ '?column?': 1 }] },
       { rows: [{ id: EX_A }] }, // solo uno de los dos es accesible
     ]);
-    const result = await createPlanRepository(pool).replacePlan(
-      USER,
-      PET,
-      input({ casa: [EX_A, EX_B] }),
-    );
+    const result = await createPlanRepository(pool).replacePlan(USER, PET, input([EX_A, EX_B]));
 
     expect(result).toEqual({ replaced: false, reason: 'exercise_not_found' });
     expect(statements.some((s) => /INSERT|DELETE/.test(s.text))).toBe(false);
+    // Se confirma una transacción sin cambios (no se queda abierta).
+    expect(controlStatements(statements)).toEqual(['BEGIN', 'COMMIT']);
   });
 
   it('si falla una sentencia deshace la transacción, libera la conexión y relanza el error', async () => {
@@ -282,11 +394,26 @@ describe('planRepository.replacePlan', () => {
       failure,
     ]);
 
-    await expect(
-      createPlanRepository(pool).replacePlan(USER, PET, input({ casa: [EX_A] })),
-    ).rejects.toBe(failure);
+    await expect(createPlanRepository(pool).replacePlan(USER, PET, input([EX_A]))).rejects.toBe(
+      failure,
+    );
     expect(controlStatements(statements)).toEqual(['BEGIN', 'ROLLBACK']);
     expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('un fallo al escribir los elementos tras guardar los turnos también deshace todo', async () => {
+    const failure = new Error('violates check constraint');
+    const { pool, statements } = fakePool([
+      { rows: [{ '?column?': 1 }] },
+      { rows: [{ id: EX_A }] },
+      { rows: [], rowCount: 4 }, // turnos
+      failure, // elementos
+    ]);
+    await expect(createPlanRepository(pool).replacePlan(USER, PET, input([EX_A]))).rejects.toBe(
+      failure,
+    );
+    expect(controlStatements(statements)).toEqual(['BEGIN', 'ROLLBACK']);
+    expect(statements.some((s) => s.text.includes('DELETE FROM pet_plan_items'))).toBe(false);
   });
 });
 

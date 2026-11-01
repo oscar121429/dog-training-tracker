@@ -49,8 +49,9 @@ export type ScoreExerciseResult =
     };
 
 export interface PlanRepository {
-  // Los cuatro turnos (casa, manana, tarde y noche, en ese orden) aunque no tengan ejercicios, cada uno
-  // con su estado y sus ejercicios por posición. null si la mascota no es del usuario o no existe.
+  // El plan de la mascota: los cuatro turnos (casa, manana, tarde y noche, en ese orden) con su estado, y
+  // UNA sola lista de ejercicios comunes a los cuatro, por posición. null si la mascota no es del usuario
+  // o no existe.
   getPlan(userId: string, petId: string): Promise<TrainingPlan | null>;
   // Vista diaria de una mascota en una fecha (YYYY-MM-DD ya validada; se puede consultar cualquier
   // fecha). Los cuatro turnos con su estado y sus ejercicios: primero los del plan, por posición, y
@@ -59,10 +60,10 @@ export interface PlanRepository {
   // último nivel usado como sugerencia. Los registros sin turno van aparte (legacyLogs). Solo lectura.
   // null si la mascota no es del usuario o no existe.
   getDay(userId: string, petId: string, date: string): Promise<TrainingDay | null>;
-  // Sustituye el plan completo en una transacción: estado de los cuatro turnos, ejercicios y orden
-  // (la posición es el índice en `exerciseIds`). Los ejercicios que ya no figuran se quitan del plan sin
-  // tocar el historial. No escribe nada y devuelve la causa si la mascota no es del usuario o algún
-  // ejercicio no existe o no es accesible para él.
+  // Sustituye el plan completo en una transacción: estado de los cuatro turnos y lista común de ejercicios
+  // (la posición es el índice en `exerciseIds`, el mismo orden para los cuatro turnos). Los ejercicios que
+  // ya no figuran se quitan del plan sin tocar el historial. No escribe nada y devuelve la causa si la
+  // mascota no es del usuario o algún ejercicio no existe o no es accesible para él.
   replacePlan(userId: string, petId: string, data: TrainingPlanData): Promise<ReplacePlanResult>;
   // Crea o actualiza la puntuación de un ejercicio de la mascota en una fecha y un turno (YYYY-MM-DD ya
   // validada, también su intervalo): una sola fila por mascota, ejercicio, fecha y turno, de modo que
@@ -91,14 +92,7 @@ interface ExerciseColumns {
   ex_levels: ExerciseLevel[] | null;
 }
 
-interface PlanRow extends ExerciseColumns {
-  shift: TrainingShift;
-  enabled: boolean;
-  item_id: string | null;
-  position: number | null;
-}
-
-// null si la fila no trae ejercicio (turno sin ejercicios).
+// null si la fila no trae ejercicio.
 const exerciseOf = (row: ExerciseColumns): Exercise | null => {
   if (
     row.ex_id === null ||
@@ -123,53 +117,72 @@ const exerciseOf = (row: ExerciseColumns): Exercise | null => {
   });
 };
 
-// Una sola sentencia (una sola instantánea): parte de la mascota del usuario y de los cuatro turnos
-// fijos, de modo que todos aparecen aunque falte su fila en pet_training_shifts (se asume activo) o no
-// tengan ejercicios. Los ejercicios se agregan con sus niveles igual que en el catálogo.
-const SELECT_PLAN = withDifficulties(`
-  SELECT s.shift, COALESCE(ts.enabled, true) AS enabled, i.id AS item_id, i.position,
-         ex.id AS ex_id, ex.is_global AS ex_is_global, ex.name AS ex_name,
-         ex.category AS ex_category, ex.description AS ex_description,
-         ex.created_at AS ex_created_at, ex.updated_at AS ex_updated_at, ex.levels AS ex_levels
+interface PlanItemRow extends ExerciseColumns {
+  item_id: string;
+  position: number;
+}
+
+interface PlanShiftRow {
+  shift: TrainingShift;
+  enabled: boolean;
+}
+
+// Estado de los cuatro turnos fijos de la mascota del usuario: todos aparecen aunque falte su fila en
+// pet_training_shifts (se asume activo). Sin filas: la mascota no es del usuario (o no existe).
+const SELECT_PLAN_SHIFTS = `
+  SELECT s.shift, COALESCE(ts.enabled, true) AS enabled
   FROM pets p
   CROSS JOIN unnest($3::text[]) AS s (shift)
   LEFT JOIN pet_training_shifts ts ON ts.pet_id = p.id AND ts.shift = s.shift
-  LEFT JOIN pet_plan_items i ON i.pet_id = p.id AND i.shift = s.shift
-  LEFT JOIN (
+  WHERE p.id = $2 AND p.user_id = $1
+  ORDER BY array_position($3::text[], s.shift)`;
+
+// La lista común de ejercicios del plan, por posición, con sus niveles igual que en el catálogo. Solo
+// ejercicios accesibles para el usuario (predefinidos o propios).
+const SELECT_PLAN_ITEMS = withDifficulties(`
+  SELECT i.id AS item_id, i.position,
+         ex.id AS ex_id, ex.is_global AS ex_is_global, ex.name AS ex_name,
+         ex.category AS ex_category, ex.description AS ex_description,
+         ex.created_at AS ex_created_at, ex.updated_at AS ex_updated_at, ex.levels AS ex_levels
+  FROM pet_plan_items i
+  JOIN (
     ${SELECT_EXERCISES}
     WHERE e.id IN (SELECT exercise_id FROM pet_plan_items WHERE pet_id = $2 AND user_id = $1)
       AND (e.user_id IS NULL OR e.user_id = $1)
     GROUP BY e.id
   ) ex ON ex.id = i.exercise_id
-  WHERE p.id = $2 AND p.user_id = $1
-  ORDER BY array_position($3::text[], s.shift), i.position`);
+  WHERE i.pet_id = $2 AND i.user_id = $1
+  ORDER BY i.position`);
 
-const toItem = (row: PlanRow): TrainingPlanItem | null => {
+const toItem = (row: PlanItemRow): TrainingPlanItem | null => {
   const exercise = exerciseOf(row);
-  if (row.item_id === null || row.position === null || exercise === null) return null;
-  return { id: row.item_id, position: row.position, exercise };
+  return exercise === null ? null : { id: row.item_id, position: row.position, exercise };
 };
 
-const toPlan = (rows: PlanRow[]): TrainingPlan => ({
-  shifts: TRAINING_SHIFTS.map((shift) => {
-    const shiftRows = rows.filter((row) => row.shift === shift);
-    return {
-      shift,
-      enabled: shiftRows[0]?.enabled ?? true,
-      items: shiftRows.flatMap((row) => toItem(row) ?? []),
-    };
-  }),
+const toPlan = (shiftRows: PlanShiftRow[], itemRows: PlanItemRow[]): TrainingPlan => ({
+  shifts: TRAINING_SHIFTS.map((shift) => ({
+    shift,
+    enabled: shiftRows.find((row) => row.shift === shift)?.enabled ?? true,
+  })),
+  items: itemRows.flatMap((row) => toItem(row) ?? []),
 });
 
+// Dos lecturas: los turnos y la lista. Para que no se desfasen, quien llama las ejecuta en una sola
+// transacción (instantánea de solo lectura en `getPlan`, o la de escritura en `replacePlan`).
 const readPlan = async (
   db: Queryable,
   userId: string,
   petId: string,
 ): Promise<TrainingPlan | null> => {
-  const result = await db.query<PlanRow>(SELECT_PLAN, [userId, petId, [...TRAINING_SHIFTS]]);
-  // Sin filas: la mascota no es del usuario (o no existe). Con ella siempre hay al menos una fila por
-  // turno.
-  return result.rows.length === 0 ? null : toPlan(result.rows);
+  const shifts = await db.query<PlanShiftRow>(SELECT_PLAN_SHIFTS, [
+    userId,
+    petId,
+    [...TRAINING_SHIFTS],
+  ]);
+  // Sin filas: la mascota no es del usuario (o no existe). Con ella siempre hay una por turno.
+  if (shifts.rows.length === 0) return null;
+  const items = await db.query<PlanItemRow>(SELECT_PLAN_ITEMS, [userId, petId]);
+  return toPlan(shifts.rows, items.rows);
 };
 
 interface DayRow extends ExerciseColumns {
@@ -260,7 +273,13 @@ const toDay = (date: string, rows: DayRow[], logs: TrainingLog[]): TrainingDay =
 };
 
 export const createPlanRepository = (pool: pg.Pool): PlanRepository => ({
-  getPlan: (userId, petId) => readPlan(pool, userId, petId),
+  getPlan: (userId, petId) =>
+    withTransaction(pool, async (client): Promise<TrainingPlan | null> => {
+      // Lectura en una sola instantánea: los turnos y la lista no pueden desfasarse aunque se guarde un
+      // plan mientras tanto. Debe ser la primera sentencia de la transacción.
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+      return readPlan(client, userId, petId);
+    }),
 
   getDay: (userId, petId, date) =>
     withTransaction(pool, async (client): Promise<TrainingDay | null> => {
@@ -289,20 +308,9 @@ export const createPlanRepository = (pool: pg.Pool): PlanRepository => ({
       );
       if (pet.rowCount !== 1) return { replaced: false, reason: 'pet_not_found' };
 
-      const itemShifts: string[] = [];
-      const itemExerciseIds: string[] = [];
-      const itemPositions: number[] = [];
-      for (const { shift, exerciseIds } of data.shifts) {
-        exerciseIds.forEach((exerciseId, index) => {
-          itemShifts.push(shift);
-          itemExerciseIds.push(exerciseId);
-          itemPositions.push(index);
-        });
-      }
-
       // Todos los ejercicios deben ser predefinidos o propios. FOR KEY SHARE impide que se elimine uno
       // entre esta comprobación y la inserción.
-      const distinctIds = [...new Set(itemExerciseIds)];
+      const distinctIds = [...new Set(data.exerciseIds)];
       if (distinctIds.length > 0) {
         const accessible = await client.query(
           `SELECT id FROM exercises
@@ -326,27 +334,26 @@ export const createPlanRepository = (pool: pg.Pool): PlanRepository => ({
         [userId, petId, data.shifts.map((s) => s.shift), data.shifts.map((s) => s.enabled)],
       );
 
-      // Ejercicios y orden. El árbitro es (pet_id, shift, exercise_id): la unicidad de la posición es
-      // diferible y se comprueba al confirmar, cuando ya se han quitado los ejercicios sobrantes, así
-      // que se pueden permutar posiciones. Los elementos que se conservan mantienen su id.
+      // Lista común y orden: una sola fila por ejercicio (no hay copias por turno) y la posición es el
+      // índice en `exerciseIds`. El árbitro es (pet_id, exercise_id): la unicidad de la posición es
+      // diferible y se comprueba al confirmar, cuando ya se han quitado los ejercicios sobrantes, así que
+      // se pueden permutar posiciones. Los elementos que se conservan mantienen su id. El máximo de 30 lo
+      // valida el esquema compartido y la base de datos lo refuerza (posición 0 a 29, única por mascota).
       await client.query(
-        `INSERT INTO pet_plan_items (user_id, pet_id, shift, exercise_id, position)
-         SELECT $1::uuid, $2::uuid, v.shift, v.exercise_id, v.position
-         FROM unnest($3::text[], $4::uuid[], $5::smallint[]) AS v (shift, exercise_id, position)
-         ON CONFLICT (pet_id, shift, exercise_id)
+        `INSERT INTO pet_plan_items (user_id, pet_id, exercise_id, position)
+         SELECT $1::uuid, $2::uuid, v.exercise_id, v.position
+         FROM unnest($3::uuid[], $4::smallint[]) AS v (exercise_id, position)
+         ON CONFLICT (pet_id, exercise_id)
          DO UPDATE SET position = EXCLUDED.position`,
-        [userId, petId, itemShifts, itemExerciseIds, itemPositions],
+        [userId, petId, data.exerciseIds, data.exerciseIds.map((_, index) => index)],
       );
 
       // Quita del plan lo que ya no figura. Solo pet_plan_items: el historial no se toca.
       await client.query(
         `DELETE FROM pet_plan_items p
          WHERE p.pet_id = $2 AND p.user_id = $1
-           AND NOT EXISTS (
-             SELECT 1 FROM unnest($3::text[], $4::uuid[]) AS v (shift, exercise_id)
-             WHERE v.shift = p.shift AND v.exercise_id = p.exercise_id
-           )`,
-        [userId, petId, itemShifts, itemExerciseIds],
+           AND NOT (p.exercise_id = ANY($3::uuid[]))`,
+        [userId, petId, data.exerciseIds],
       );
 
       const plan = await readPlan(client, userId, petId);

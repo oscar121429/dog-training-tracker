@@ -1,5 +1,6 @@
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useRemote } from '../auth/useRemote';
+import { LogShiftBadge } from '../components/ShiftBadge';
 import { DeleteLog } from '../components/TrainingHistory';
 import { Alert, Card, buttonClass, linkClass, secondaryButtonClass } from '../components/ui';
 import { formatLevel, formatScore, formatTrainedOn, scoreDescription } from '../lib/trainingFormat';
@@ -78,6 +79,12 @@ export const TrainingLogDetailPage = () => {
                   <Link to={`/app/ejercicios/${state.data.exerciseId}`} className={linkClass}>
                     {state.data.exerciseName}
                   </Link>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-sm font-medium text-slate-500">Turno</dt>
+                <dd className="mt-1">
+                  <LogShiftBadge shift={state.data.shift} />
                 </dd>
               </div>
               <div>

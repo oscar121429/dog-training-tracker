@@ -80,15 +80,15 @@ describe('puntuación diaria por turno con PostgreSQL de pruebas', () => {
     return { exerciseId, levelId: level.rows[0]?.id ?? '' };
   };
 
+  // COMPATIBILIDAD con el plan común (Tarea 3A): este test se escribió con una lista por turno y se
+  // reescribirá en la Tarea 3B junto con `scoreExercise`. Aquí solo aplana esas listas en una, sin
+  // repetidos y en el orden casa, mañana, tarde, noche; los fallos que quedan son los de 3B.
   const plan = (
     lists: Partial<Record<TrainingShift, string[]>> = {},
     disabled: TrainingShift[] = [],
   ): TrainingPlanData => ({
-    shifts: SHIFT_LIST.map((shift) => ({
-      shift,
-      enabled: !disabled.includes(shift),
-      exerciseIds: lists[shift] ?? [],
-    })),
+    exerciseIds: [...new Set(SHIFT_LIST.flatMap((shift) => lists[shift] ?? []))],
+    shifts: SHIFT_LIST.map((shift) => ({ shift, enabled: !disabled.includes(shift) })),
   });
 
   const setPlan = async (user: TestUser, petId: string, data: TrainingPlanData) => {
