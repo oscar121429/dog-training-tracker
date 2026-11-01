@@ -91,6 +91,7 @@ const setup = () => {
     replacePlan: vi
       .fn<PlanRepository['replacePlan']>()
       .mockResolvedValue({ replaced: true, plan: PLAN }),
+    scoreExercise: vi.fn<PlanRepository['scoreExercise']>(),
   };
   const app = createApp(
     testAppDeps({ checkDatabase: async () => true, authService, planRepository, securityLogger }),

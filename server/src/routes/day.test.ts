@@ -107,6 +107,7 @@ const setup = () => {
       .fn<PlanRepository['getDay']>()
       .mockImplementation(async (_user, _pet, date) => dayFor(date)),
     replacePlan: vi.fn<PlanRepository['replacePlan']>(),
+    scoreExercise: vi.fn<PlanRepository['scoreExercise']>(),
   };
   const app = createApp(
     testAppDeps({ checkDatabase: async () => true, authService, planRepository, securityLogger }),

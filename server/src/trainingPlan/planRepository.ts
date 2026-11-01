@@ -2,6 +2,8 @@ import {
   TRAINING_SHIFTS,
   type Exercise,
   type ExerciseLevel,
+  type ShiftTrainingLog,
+  type TrainingDayScoreData,
   type TrainingDay,
   type TrainingDayEntry,
   type TrainingLog,
@@ -33,6 +35,19 @@ export type ReplacePlanResult =
   | { replaced: true; plan: TrainingPlan }
   | { replaced: false; reason: 'pet_not_found' | 'exercise_not_found' };
 
+export type ScoreExerciseResult =
+  | { scored: true; trainingLog: ShiftTrainingLog }
+  | {
+      scored: false;
+      reason:
+        | 'pet_not_found'
+        | 'exercise_not_found'
+        | 'level_not_found'
+        | 'level_exercise_mismatch'
+        | 'shift_disabled'
+        | 'exercise_not_in_plan';
+    };
+
 export interface PlanRepository {
   // Los cuatro turnos (casa, manana, tarde y noche, en ese orden) aunque no tengan ejercicios, cada uno
   // con su estado y sus ejercicios por posición. null si la mascota no es del usuario o no existe.
@@ -49,6 +64,19 @@ export interface PlanRepository {
   // tocar el historial. No escribe nada y devuelve la causa si la mascota no es del usuario o algún
   // ejercicio no existe o no es accesible para él.
   replacePlan(userId: string, petId: string, data: TrainingPlanData): Promise<ReplacePlanResult>;
+  // Crea o actualiza la puntuación de un ejercicio de la mascota en una fecha y un turno (YYYY-MM-DD ya
+  // validada, también su intervalo): una sola fila por mascota, ejercicio, fecha y turno, de modo que
+  // repetir la operación nunca duplica. Solo escribe si la mascota es del usuario, el ejercicio y el
+  // nivel son accesibles, el nivel es del ejercicio, el turno está activo y el ejercicio está en su
+  // plan; si no, no escribe nada y devuelve la causa. No toca otros registros ni los sin turno.
+  scoreExercise(
+    userId: string,
+    petId: string,
+    date: string,
+    shift: TrainingShift,
+    exerciseId: string,
+    data: TrainingDayScoreData,
+  ): Promise<ScoreExerciseResult>;
 }
 
 // Columnas del ejercicio (con sus niveles) que devuelven las consultas del plan y de la vista diaria.
@@ -324,5 +352,78 @@ export const createPlanRepository = (pool: pg.Pool): PlanRepository => ({
       const plan = await readPlan(client, userId, petId);
       if (!plan) throw new Error('No se pudo leer el plan guardado');
       return { replaced: true, plan };
+    }),
+
+  scoreExercise: (userId, petId, date, shift, exerciseId, data) =>
+    withTransaction(pool, async (client): Promise<ScoreExerciseResult> => {
+      // 1. Bloquea la fila de la mascota con FOR SHARE hasta el final: coincide con el FOR UPDATE de
+      //    replacePlan, así que un cambio de plan en curso termina antes de seguir (y uno posterior
+      //    espera a que esta puntuación termine). Es una sentencia aparte a propósito: en READ COMMITTED
+      //    cada sentencia toma su propia instantánea, de modo que la lectura siguiente ya ve el plan
+      //    DEFINITIVO. Comprueba también la propiedad.
+      const pet = await client.query(
+        'SELECT 1 FROM pets p WHERE p.id = $2 AND p.user_id = $1 FOR SHARE OF p',
+        [userId, petId],
+      );
+      if (pet.rowCount !== 1) return { scored: false, reason: 'pet_not_found' };
+
+      // 2. Estado actual, en una sola lectura: ejercicio accesible (predefinido o propio), nivel
+      //    accesible y de qué ejercicio es, turno activo (sin fila se asume activo, como en el plan) y
+      //    ejercicio en el plan de ese turno.
+      const state = await client.query<{
+        exercise_ok: boolean;
+        level_exercise_id: string | null;
+        enabled: boolean;
+        in_plan: boolean;
+      }>(
+        `SELECT EXISTS (
+                  SELECT 1 FROM exercises e
+                  WHERE e.id = $3 AND (e.user_id IS NULL OR e.user_id = $1)
+                ) AS exercise_ok,
+                (SELECT lv.exercise_id FROM exercise_levels lv
+                 JOIN exercises ex ON ex.id = lv.exercise_id
+                 WHERE lv.id = $5 AND (ex.user_id IS NULL OR ex.user_id = $1)) AS level_exercise_id,
+                COALESCE((SELECT ts.enabled FROM pet_training_shifts ts
+                          WHERE ts.pet_id = $2 AND ts.shift = $4), true) AS enabled,
+                EXISTS (
+                  SELECT 1 FROM pet_plan_items i
+                  WHERE i.pet_id = $2 AND i.user_id = $1 AND i.shift = $4 AND i.exercise_id = $3
+                ) AS in_plan`,
+        [userId, petId, exerciseId, shift, data.levelId],
+      );
+      const current = state.rows[0];
+      if (!current) throw new Error('No se pudo leer el estado del plan');
+      if (!current.exercise_ok) return { scored: false, reason: 'exercise_not_found' };
+      if (current.level_exercise_id === null) return { scored: false, reason: 'level_not_found' };
+      if (current.level_exercise_id !== exerciseId) {
+        return { scored: false, reason: 'level_exercise_mismatch' };
+      }
+      if (!current.enabled) return { scored: false, reason: 'shift_disabled' };
+      if (!current.in_plan) return { scored: false, reason: 'exercise_not_in_plan' };
+
+      // 3. Upsert atómico con el índice único parcial como árbitro (training_logs_shift_slot_key). Si ya
+      //    hay registro de esa mascota, ejercicio, fecha y turno se actualiza la MISMA fila (también si
+      //    otra petición lo creó entre medias); solo cambian nivel, puntuación y observaciones. La FK
+      //    compuesta (level_id, exercise_id) repite que el nivel es del ejercicio.
+      const written = await client.query<{ id: string }>(
+        `INSERT INTO training_logs
+           (user_id, pet_id, exercise_id, level_id, shift, trained_on, score, notes)
+         VALUES ($1, $2, $3, $4, $5, $6::date, $7::smallint, $8::text)
+         ON CONFLICT (pet_id, exercise_id, trained_on, shift) WHERE shift IS NOT NULL
+         DO UPDATE SET level_id = EXCLUDED.level_id, score = EXCLUDED.score,
+                       notes = EXCLUDED.notes, updated_at = now()
+         RETURNING id`,
+        [userId, petId, exerciseId, data.levelId, shift, date, data.score, data.notes],
+      );
+      const id = written.rows[0]?.id;
+      if (!id) throw new Error('No se pudo guardar la puntuación');
+
+      const stored = await client.query<TrainingLogRow>(
+        `${SELECT_LOGS} WHERE t.user_id = $1 AND t.id = $2`,
+        [userId, id],
+      );
+      const row = stored.rows[0];
+      if (!row) throw new Error('No se pudo leer la puntuación guardada');
+      return { scored: true, trainingLog: { ...toTrainingLog(row), shift } };
     }),
 });
