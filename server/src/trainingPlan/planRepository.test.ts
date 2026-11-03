@@ -489,10 +489,15 @@ describe('planRepository.getDay', () => {
     // Plan primero (por posición) y después los fuera de plan por created_at e id.
     expect(sql).toMatch(/ORDER BY array_position\(\$3::text\[\], s\.shift\), en\.planned DESC/);
     expect(sql).toMatch(/en\.planned_position,\s+en\.log_created_at,\s+en\.log_id/);
-    // Los fuera de plan se excluyen del plan de su mismo turno: nunca duplican un ejercicio.
+    // Los fuera de plan se excluyen del plan común: nunca duplican un ejercicio.
     expect(sql).toMatch(/UNION ALL/);
     expect(sql).toMatch(/WHERE NOT EXISTS \(\s*SELECT 1 FROM pet_plan_items i/);
-    expect(sql).toMatch(/i\.shift = l\.shift AND i\.exercise_id = l\.exercise_id/);
+    expect(sql).toMatch(/i\.pet_id = \$2 AND i\.user_id = \$1 AND i\.exercise_id = l\.exercise_id/);
+    // El plan es común: se reparte en los cuatro turnos y pet_plan_items ya no tiene columna shift.
+    expect(sql).toMatch(
+      /FROM pet_plan_items i\s+CROSS JOIN unnest\(\$3::text\[\]\) AS sh \(shift\)/,
+    );
+    expect(sql).not.toMatch(/\bi\.shift\b/);
     // Solo registros con turno, de la mascota del usuario y de la fecha pedida.
     expect(sql).toMatch(/t\.pet_id = \$2 AND t\.user_id = \$1 AND t\.trained_on = \$4::date/);
     expect(sql).toMatch(/t\.shift IS NOT NULL/);

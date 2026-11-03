@@ -80,9 +80,8 @@ describe('puntuación diaria por turno con PostgreSQL de pruebas', () => {
     return { exerciseId, levelId: level.rows[0]?.id ?? '' };
   };
 
-  // COMPATIBILIDAD con el plan común (Tarea 3A): este test se escribió con una lista por turno y se
-  // reescribirá en la Tarea 3B junto con `scoreExercise`. Aquí solo aplana esas listas en una, sin
-  // repetidos y en el orden casa, mañana, tarde, noche; los fallos que quedan son los de 3B.
+  // El plan es único y común a los cuatro turnos: `lists` solo agrupa los ejercicios por comodidad y se
+  // aplana en una lista sin repetidos (orden casa, mañana, tarde, noche); `disabled` desactiva turnos.
   const plan = (
     lists: Partial<Record<TrainingShift, string[]>> = {},
     disabled: TrainingShift[] = [],
@@ -150,12 +149,13 @@ describe('puntuación diaria por turno con PostgreSQL de pruebas', () => {
     await closeTestPool(pool);
   });
 
-  // Escenario habitual: Ana con una mascota y un ejercicio predefinido en el plan de la mañana.
+  // Escenario habitual: Ana con una mascota y un ejercicio predefinido en el plan común.
+  // Al ser común, aparece en los cuatro turnos.
   const scenario = async () => {
     const ana = await createUser('ana@example.com');
     const pet = await createPet(ana.id);
     const a = await createExercise(null, 'Sentado');
-    await setPlan(ana, pet, plan({ manana: [a.exerciseId], tarde: [a.exerciseId] }));
+    await setPlan(ana, pet, plan({ casa: [a.exerciseId] }));
     return { ana, pet, a };
   };
 
@@ -312,15 +312,37 @@ describe('puntuación diaria por turno con PostgreSQL de pruebas', () => {
   });
 
   describe('reglas de plan y turno (409)', () => {
-    it('un ejercicio fuera del plan del turno es 409 EXERCISE_NOT_IN_PLAN y no escribe', async () => {
+    it('un ejercicio del plan común se puede puntuar en los cuatro turnos, cada uno con su propia fila', async () => {
       const { ana, pet, a } = await scenario();
-      // Está en mañana y tarde, no en noche.
-      const response = await score(ana, pet, today(), 'noche', a.exerciseId, {
-        levelId: a.levelId,
-        score: 3,
-      });
-      expect(response.status).toBe(409);
-      expect(response.body.error.code).toBe('EXERCISE_NOT_IN_PLAN');
+      for (const [index, shift] of SHIFT_LIST.entries()) {
+        const response = await score(ana, pet, today(), shift, a.exerciseId, {
+          levelId: a.levelId,
+          score: index,
+        });
+        expect(response.status).toBe(200);
+        expect(response.body.trainingLog.shift).toBe(shift);
+      }
+      const rows = await logsOf(pet);
+      expect(rows.map((r) => [r.shift, r.score]).sort()).toEqual([
+        ['casa', 0],
+        ['manana', 1],
+        ['noche', 3],
+        ['tarde', 2],
+      ]);
+      expect(new Set(rows.map((r) => r.id)).size).toBe(4);
+    });
+
+    it('un ejercicio que no está en el plan común es 409 EXERCISE_NOT_IN_PLAN en cualquier turno y no escribe', async () => {
+      const { ana, pet } = await scenario();
+      const other = await createExercise(null, 'Fuera');
+      for (const shift of SHIFT_LIST) {
+        const response = await score(ana, pet, today(), shift, other.exerciseId, {
+          levelId: other.levelId,
+          score: 3,
+        });
+        expect(response.status).toBe(409);
+        expect(response.body.error.code).toBe('EXERCISE_NOT_IN_PLAN');
+      }
       expect(await logsOf(pet)).toEqual([]);
     });
 
@@ -358,12 +380,48 @@ describe('puntuación diaria por turno con PostgreSQL de pruebas', () => {
 
     it('un turno desactivado se informa antes que un ejercicio fuera del plan', async () => {
       const { ana, pet, a } = await scenario();
-      await setPlan(ana, pet, plan({ manana: [a.exerciseId] }, ['noche']));
-      const response = await score(ana, pet, today(), 'noche', a.exerciseId, {
-        levelId: a.levelId,
+      const outside = await createExercise(null, 'Fuera');
+      await setPlan(ana, pet, plan({ casa: [a.exerciseId] }, ['noche']));
+      const response = await score(ana, pet, today(), 'noche', outside.exerciseId, {
+        levelId: outside.levelId,
         score: 3,
       });
+      expect(response.status).toBe(409);
       expect(response.body.error.code).toBe('SHIFT_DISABLED');
+    });
+
+    it('desactivar un turno no cambia sus ejercicios ni las puntuaciones de los demás turnos', async () => {
+      const { ana, pet, a } = await scenario();
+      for (const [index, shift] of SHIFT_LIST.entries()) {
+        await score(ana, pet, today(), shift, a.exerciseId, { levelId: a.levelId, score: index });
+      }
+      const before = await logsOf(pet);
+      await setPlan(ana, pet, plan({ casa: [a.exerciseId] }, ['tarde']));
+
+      expect(await logsOf(pet)).toEqual(before);
+      const day = trainingDayResponseSchema.parse(
+        (await request(app).get(`/api/pets/${pet}/day?date=${today()}`).set('Cookie', ana.cookie))
+          .body,
+      ).day;
+      expect(day.shifts.map((s) => [s.shift, s.enabled, s.entries.length])).toEqual([
+        ['casa', true, 1],
+        ['manana', true, 1],
+        ['tarde', false, 1],
+        ['noche', true, 1],
+      ]);
+      // Los demás turnos se siguen puntuando y el desactivado no.
+      const open = await score(ana, pet, today(), 'noche', a.exerciseId, {
+        levelId: a.levelId,
+        score: 4,
+      });
+      const closed = await score(ana, pet, today(), 'tarde', a.exerciseId, {
+        levelId: a.levelId,
+        score: 4,
+      });
+      expect([open.status, closed.status]).toEqual([200, 409]);
+      const rows = await logsOf(pet);
+      expect(rows.find((r) => r.shift === 'tarde')?.score).toBe(2);
+      expect(rows.find((r) => r.shift === 'noche')?.score).toBe(4);
     });
 
     it('un ejercicio retirado del plan ya no se puede puntuar, pero su registro se conserva', async () => {
@@ -553,10 +611,7 @@ describe('puntuación diaria por turno con PostgreSQL de pruebas', () => {
         ana.id,
         pet,
         async (client) => {
-          await client.query('DELETE FROM pet_plan_items WHERE pet_id = $1 AND shift = $2', [
-            pet,
-            'manana',
-          ]);
+          await client.query('DELETE FROM pet_plan_items WHERE pet_id = $1', [pet]);
         },
         () =>
           repository.scoreExercise(ana.id, pet, today(), 'manana', a.exerciseId, {
@@ -600,13 +655,10 @@ describe('puntuación diaria por turno con PostgreSQL de pruebas', () => {
         ana.id,
         pet,
         async (client) => {
+          await client.query('UPDATE pet_plan_items SET position = 1 WHERE pet_id = $1', [pet]);
           await client.query(
-            'UPDATE pet_plan_items SET position = 1 WHERE pet_id = $1 AND shift = $2',
-            [pet, 'manana'],
-          );
-          await client.query(
-            `INSERT INTO pet_plan_items (user_id, pet_id, shift, exercise_id, position)
-             VALUES ($1, $2, 'manana', $3, 0)`,
+            `INSERT INTO pet_plan_items (user_id, pet_id, exercise_id, position)
+             VALUES ($1, $2, $3, 0)`,
             [ana.id, pet, b.exerciseId],
           );
         },
@@ -634,7 +686,8 @@ describe('puntuación diaria por turno con PostgreSQL de pruebas', () => {
               }),
             ),
           ),
-          repository.replacePlan(ana.id, pet, plan({ tarde: [a.exerciseId] })),
+          // Retira el ejercicio del plan mientras se puntúa.
+          repository.replacePlan(ana.id, pet, plan()),
         ]);
 
         // Cada resultado es «se guardó antes del cambio» o «ya no está en el plan»; nunca otra cosa.

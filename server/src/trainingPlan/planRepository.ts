@@ -193,11 +193,12 @@ interface DayRow extends ExerciseColumns {
   suggested_level_id: string | null;
 }
 
-// Estructura de la vista diaria: por cada turno fijo, los ejercicios del plan (por posición) y, después,
-// los que tienen registro con turno en la fecha pero ya no están en el plan (por created_at e id).
-//  - Sin duplicados por construcción: el plan es único por (mascota, turno, ejercicio), el registro con
-//    turno es único por (mascota, ejercicio, fecha, turno) y la segunda rama excluye con NOT EXISTS los
-//    ejercicios que ya están en el plan de ese turno.
+// Estructura de la vista diaria: por cada turno fijo, los ejercicios del plan común (por posición, los
+// mismos y en el mismo orden en los cuatro turnos) y, después, los que tienen registro con turno en la
+// fecha pero ya no están en el plan (por created_at e id).
+//  - Sin duplicados por construcción: el plan es único por (mascota, ejercicio), el registro con turno
+//    es único por (mascota, ejercicio, fecha, turno) y la segunda rama excluye con NOT EXISTS los
+//    ejercicios que están en el plan.
 //  - Solo se toca training_logs para LEER: no se crea ningún registro ni cero implícito.
 //  - El nivel sugerido es el del último registro de la mascota con ese ejercicio, de cualquier fecha y
 //    turno (índice training_logs_pet_exercise_recent_idx).
@@ -208,16 +209,17 @@ const SELECT_DAY_ENTRIES = withDifficulties(`
     FROM training_logs t
     WHERE t.pet_id = $2 AND t.user_id = $1 AND t.trained_on = $4::date AND t.shift IS NOT NULL
   ), entries AS (
-    SELECT i.shift, i.exercise_id, true AS planned, i.position AS planned_position,
+    SELECT sh.shift, i.exercise_id, true AS planned, i.position AS planned_position,
            NULL::timestamptz AS log_created_at, NULL::uuid AS log_id
     FROM pet_plan_items i
+    CROSS JOIN unnest($3::text[]) AS sh (shift)
     WHERE i.pet_id = $2 AND i.user_id = $1
     UNION ALL
     SELECT l.shift, l.exercise_id, false, NULL::smallint, l.created_at, l.id
     FROM day_logs l
     WHERE NOT EXISTS (
       SELECT 1 FROM pet_plan_items i
-      WHERE i.pet_id = $2 AND i.user_id = $1 AND i.shift = l.shift AND i.exercise_id = l.exercise_id
+      WHERE i.pet_id = $2 AND i.user_id = $1 AND i.exercise_id = l.exercise_id
     )
   )
   SELECT s.shift, COALESCE(ts.enabled, true) AS enabled, en.planned, dl.id AS log_id,
@@ -376,7 +378,7 @@ export const createPlanRepository = (pool: pg.Pool): PlanRepository => ({
 
       // 2. Estado actual, en una sola lectura: ejercicio accesible (predefinido o propio), nivel
       //    accesible y de qué ejercicio es, turno activo (sin fila se asume activo, como en el plan) y
-      //    ejercicio en el plan de ese turno.
+      //    ejercicio en el plan común (no hay plan por turno).
       const state = await client.query<{
         exercise_ok: boolean;
         level_exercise_id: string | null;
@@ -394,7 +396,7 @@ export const createPlanRepository = (pool: pg.Pool): PlanRepository => ({
                           WHERE ts.pet_id = $2 AND ts.shift = $4), true) AS enabled,
                 EXISTS (
                   SELECT 1 FROM pet_plan_items i
-                  WHERE i.pet_id = $2 AND i.user_id = $1 AND i.shift = $4 AND i.exercise_id = $3
+                  WHERE i.pet_id = $2 AND i.user_id = $1 AND i.exercise_id = $3
                 ) AS in_plan`,
         [userId, petId, exerciseId, shift, data.levelId],
       );

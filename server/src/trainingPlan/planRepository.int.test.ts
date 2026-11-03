@@ -800,7 +800,7 @@ describe('planRepository con PostgreSQL de pruebas', () => {
       expect(await countRows('training_logs', pet)).toBe(1);
     });
 
-    it('un ejercicio en el plan de un turno y fuera del de otro sale una vez en cada uno', async () => {
+    it('un ejercicio del plan común sale una sola vez en cada turno, aunque tenga registros en varios', async () => {
       const ana = await createUser('ana@example.com');
       const pet = await createPet(ana);
       const a = await createExercise(ana, 'A');
@@ -811,10 +811,78 @@ describe('planRepository con PostgreSQL de pruebas', () => {
       const day = await repository.getDay(ana, pet, DAY);
       expect(day?.shifts.map((s) => s.entries.map((e) => e.planned))).toEqual([
         [true],
-        [],
-        [false],
-        [],
+        [true],
+        [true],
+        [true],
       ]);
+      // Solo los turnos puntuados traen registro; las puntuaciones son independientes por turno.
+      expect(day?.shifts.map((s) => s.entries[0]?.log?.shift ?? null)).toEqual([
+        'casa',
+        null,
+        'tarde',
+        null,
+      ]);
+    });
+
+    it('los cuatro turnos reciben los mismos ejercicios y en el mismo orden común', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = await createExercise(ana, 'A');
+      const b = await createExercise(ana, 'B');
+      const c = await createExercise(ana, 'C');
+      const ordered = [c.exerciseId, a.exerciseId, b.exerciseId];
+      await repository.replacePlan(ana, pet, commonPlan(ordered));
+
+      const day = await repository.getDay(ana, pet, DAY);
+      expect(trainingDaySchema.safeParse(day).success).toBe(true);
+      expect(day?.shifts.map((s) => s.shift)).toEqual(ALL_SHIFTS);
+      for (const shift of day?.shifts ?? []) {
+        expect(shift.entries.map((e) => e.exercise.id)).toEqual(ordered);
+        expect(shift.entries.every((e) => e.planned && e.log === null)).toBe(true);
+      }
+      expect(await countRows('training_logs', pet)).toBe(0);
+    });
+
+    it('desactivar un turno conserva sus ejercicios, el mismo orden y los estados independientes', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = await createExercise(ana, 'A');
+      const b = await createExercise(ana, 'B');
+      await repository.replacePlan(ana, pet, commonPlan([b.exerciseId, a.exerciseId], ['manana']));
+
+      const day = await repository.getDay(ana, pet, DAY);
+      expect(day?.shifts.map((s) => [s.shift, s.enabled])).toEqual([
+        ['casa', true],
+        ['manana', false],
+        ['tarde', true],
+        ['noche', true],
+      ]);
+      for (const shift of day?.shifts ?? []) {
+        expect(shift.entries.map((e) => e.exercise.id)).toEqual([b.exerciseId, a.exerciseId]);
+      }
+    });
+
+    it('un ejercicio retirado del plan con registros aparece fuera de plan solo en los turnos donde se puntuó', async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const kept = await createExercise(ana, 'Se queda');
+      const removed = await createExercise(ana, 'Retirado');
+      await repository.replacePlan(ana, pet, commonPlan([kept.exerciseId, removed.exerciseId]));
+      const morningLog = await insertLog(ana, pet, removed, { shift: 'manana', score: 3 });
+      await repository.replacePlan(ana, pet, commonPlan([kept.exerciseId]));
+
+      const day = await repository.getDay(ana, pet, DAY);
+      expect(day?.shifts.map((s) => s.entries.map((e) => [e.exercise.id, e.planned]))).toEqual([
+        [[kept.exerciseId, true]],
+        [
+          [kept.exerciseId, true],
+          [removed.exerciseId, false],
+        ],
+        [[kept.exerciseId, true]],
+        [[kept.exerciseId, true]],
+      ]);
+      expect(day?.shifts[1]?.entries[1]?.log?.id).toBe(morningLog);
+      expect(await countRows('training_logs', pet)).toBe(1);
     });
 
     it('un turno desactivado se devuelve con su plan y sus registros', async () => {

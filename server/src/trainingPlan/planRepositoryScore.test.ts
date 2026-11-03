@@ -77,6 +77,9 @@ describe('planRepository.scoreExercise', () => {
     expect(sql[0]).toMatch(/FROM pets p WHERE p\.id = \$2 AND p\.user_id = \$1 FOR SHARE OF p/);
     expect(sql[1]).toMatch(/pet_training_shifts/);
     expect(sql[1]).toMatch(/pet_plan_items/);
+    // El plan es común a los cuatro turnos: se comprueba por mascota y ejercicio, sin columna shift.
+    expect(sql[1]).toMatch(/i\.pet_id = \$2 AND i\.user_id = \$1 AND i\.exercise_id = \$3/);
+    expect(sql[1]).not.toMatch(/\bi\.shift\b/);
     expect(sql[2]).toMatch(
       /INSERT INTO training_logs .* ON CONFLICT \(pet_id, exercise_id, trained_on, shift\) WHERE shift IS NOT NULL DO UPDATE/,
     );
