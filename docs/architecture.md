@@ -329,8 +329,8 @@ modo existiera, nunca se resuelve.
 Implementado en el código. La migración `1793500000000_create-training-logs` está aplicada en
 `dogapp_dev` y en `dogapp_test`. La adaptación posterior de `training_logs` a los turnos (columnas
 `exercise_id` y `shift`) depende de la migración `1793600000000_add-training-shifts`, que está aplicada
-en `dogapp_test` pero **no en `dogapp_dev`** (ver «Planificación diaria por turnos» y `README.md`,
-«Migraciones»).
+en `dogapp_test` pero **no en `dogapp_dev`** (igual que `1793700000000_unify-plan-across-shifts`; ver
+«Planificación diaria por turnos» y `README.md`, «Migraciones»).
 
 ### Modelo de datos
 
@@ -419,7 +419,7 @@ updatedAt }` (nunca el propietario; `shift` es `casa`, `manana`, `tarde`, `noche
 sesiones sin turno). Filtros de `GET`: `petId`, `exerciseId`, `shift` (solo ese turno; sin él se listan
 también las sesiones sin turno; no hay forma de filtrar solo las «sin turno»), `from`, `to` (inclusivos,
 solo de formato: el historial puede ser más antiguo que 30 días), `limit` (1–50, por defecto 20) y
-`cursor`. El filtro por turno es solo de la API: la interfaz todavía no lo ofrece.
+`cursor`. La interfaz del historial ofrece el filtro por turno (no el de «solo sin turno»).
 
 **Paginación por cursor** (keyset) con el orden estable `trained_on DESC, created_at DESC, id DESC`: el
 cursor es opaco (JSON en base64url, validado con Zod; uno manipulado da 400) y lleva `created_at` con
@@ -443,9 +443,11 @@ resultados. Se piden `limit + 1` filas para saber si hay página siguiente.
 
 ### Interfaz
 
-`/app/historial` (listado paginado con «Cargar más sesiones» y filtros por mascota, ejercicio y rango de
-fechas), `/app/historial/nueva` (admite `?mascota=` y `?ejercicio=` para preseleccionar),
-`/app/historial/:logId` y `/app/historial/:logId/editar`. El historial también aparece en la ficha de
+`/app/historial` (listado paginado con «Cargar más sesiones» y filtros por mascota, ejercicio, turno y
+rango de fechas, con la etiqueta de turno en cada sesión), `/app/historial/nueva` (admite `?mascota=` y
+`?ejercicio=` para preseleccionar), `/app/historial/:logId` (con su etiqueta de turno) y
+`/app/historial/:logId/editar` (en una sesión con turno solo se pueden cambiar nivel, puntuación y
+observaciones; mascota, ejercicio y fecha aparecen bloqueados). El historial también aparece en la ficha de
 cada mascota y de cada ejercicio (componente `TrainingHistory`). `apiCall` incorpora un resultado
 `conflict` (409 con `conflictCode`) que solo usa el catálogo de ejercicios; el significado de `limit`
 no cambia.
@@ -453,97 +455,180 @@ no cambia.
 ### Pruebas
 
 Unitarias (`npm test`): esquemas y fechas (`shared`), rutas con repositorio simulado, SQL del
-repositorio con base simulada, cursor, migraciones (lectura del SQL) y pantallas. De integración
+repositorio con base simulada, cursor, migraciones (lectura del SQL) y pantallas (los tests del cliente
+también se ejecutan con este comando). De integración
 (`trainingLogs.int.test.ts`: aislamiento, FK, cascadas, paginación, `EXERCISE_IN_USE`, registros con y
-sin turno): se ejecutan contra `dogapp_test` con `npm run test:int` y pasan en la última ejecución
-comunicada. Ten en cuenta que `test:int` aplica las migraciones pendientes y vacía las tablas de
-`dogapp_test` (ver `README.md`); nunca se ejecuta contra `dogapp_dev`.
+sin turno): se ejecutan contra `dogapp_test` con `npm run test:int`. Ten en cuenta que `test:int` aplica
+las migraciones pendientes y vacía las tablas de `dogapp_test` (ver `README.md`); nunca se ejecuta contra
+`dogapp_dev`. Las pruebas de la planificación diaria se describen en «Planificación diaria por turnos».
 
 ## Planificación diaria por turnos
 
-**Estado: parcialmente implementada. Existen los contratos compartidos y la migración (aplicada en
-`dogapp_test`, no en `dogapp_dev`), y los registros de entrenamiento ya están adaptados al esquema.
-Todavía NO existen los repositorios, las rutas ni la interfaz de planificación, ni la inicialización de
-turnos al crear una mascota.**
+**Estado: backend implementado y probado; interfaz pendiente.** Existen los contratos compartidos, las
+migraciones, el repositorio y las rutas del plan, la vista diaria y la puntuación idempotente, y los
+turnos se crean al dar de alta una mascota. Todavía **no existe** ninguna pantalla de planificación: ni el
+editor del plan ni «Entrenar» (los servicios del cliente `services/plan.ts` y `services/day.ts` existen,
+pero ninguna página los usa). Ver «Pendiente (no implementado)».
 
-### Modelo de datos (migración `1793600000000_add-training-shifts`)
+**Estado de las bases de datos:** `dogapp_test` tiene aplicadas las migraciones `add-training-shifts` y
+`unify-plan-across-shifts`. `dogapp_dev` **no tiene ninguna de las dos** (sigue pendiente de ambas): el
+código actual ya las necesita (los registros consultan `exercise_id` y `shift`, y el plan usa el esquema
+unificado), así que la API de registros, el historial y las rutas del plan fallan contra `dogapp_dev`
+hasta que se apliquen, solo con autorización expresa y confirmando la base de destino.
 
-- **Turnos**: `casa` (contexto doméstico, sin hora), `manana`, `tarde` y `noche`, siempre en ese orden.
-  Se restringen con `CHECK` en las tres tablas que los usan.
+### Modelo del plan
+
+Cada mascota tiene **un único plan**: una lista ordenada de **hasta 30 ejercicios**, común a los cuatro
+turnos (`casa`, `manana`, `tarde`, `noche`, siempre en ese orden). Un ejercicio se añade una vez y
+aparece en los cuatro turnos, en el mismo orden. Lo único propio de cada turno es su **estado** (activo o
+no) y sus **puntuaciones**, que son independientes entre turnos.
+
+- Desactivar un turno **no borra** el plan ni sus registros: solo impide guardar nuevas puntuaciones en él.
+- Quitar un ejercicio del plan **no borra** sus registros: el plan es solo configuración.
+- Sin registro no hay puntuación: nunca se crean ceros ni registros al consultar una pantalla.
+
+### Modelo de datos
+
+Migraciones `1793600000000_add-training-shifts` (tablas y ampliación de `training_logs`) y
+`1793700000000_unify-plan-across-shifts` (plan común).
+
+- `casa` es el contexto doméstico, sin hora. Los turnos se restringen con `CHECK` en las tablas que los
+  usan.
 - `pet_training_shifts`: un turno por mascota. PK `(pet_id, shift)`, columna `enabled` (booleano
   obligatorio, `true` por defecto) y `updated_at`. FK compuesta `(pet_id, user_id)` →
   `pets (id, user_id)` con `ON DELETE CASCADE` (la propiedad de la mascota la garantiza la base de
-  datos). La migración crea los cuatro turnos
-  activos para las mascotas que ya existían; para las nuevas se hará en el alta (pendiente).
-- `pet_plan_items`: la lista ordenada de ejercicios de cada turno (`id`, `user_id`, `pet_id`, `shift`,
-  `exercise_id`, `position`, `created_at`). `UNIQUE (pet_id, shift, exercise_id)`: un ejercicio una sola
-  vez por turno, pero sí en varios turnos de la misma mascota. **Máximo de 30 por turno reforzado en la
-  base de datos**: `CHECK (position BETWEEN 0 AND 29)` y `UNIQUE (pet_id, shift, position)` **diferible**
-  (`DEFERRABLE INITIALLY DEFERRED`), de modo que se puede reordenar dentro de una transacción; al ser
-  diferible no puede ser árbitro de `ON CONFLICT`, que usará `(pet_id, shift, exercise_id)`. FK compuesta a
-  `pets` y FK a `exercises` en cascada. La base de datos no puede comprobar que el ejercicio sea
-  accesible para el usuario (predefinido o propio): lo hará el repositorio, como en el resto de la API.
+  datos). La migración creó los cuatro turnos activos para las mascotas que ya existían, y las mascotas
+  nuevas los reciben al darse de alta: `petRepository.create` los inserta en la misma sentencia que la
+  mascota (si se alcanza el límite de mascotas no se inserta nada). Si faltara una fila de turno, las
+  lecturas lo tratan como activo.
+- `pet_plan_items`: el plan común (`id`, `user_id`, `pet_id`, `exercise_id`, `position`, `created_at`;
+  **sin columna `shift`**). Restricciones:
+  - `UNIQUE (pet_id, exercise_id)`: un ejercicio una sola vez por mascota.
+  - `CHECK (position BETWEEN 0 AND 29)` y `UNIQUE (pet_id, position)` **diferible**
+    (`DEFERRABLE INITIALLY DEFERRED`): refuerzan en la base de datos el máximo de 30 ejercicios y permiten
+    permutar posiciones dentro de una transacción. Al ser diferible no puede ser árbitro de
+    `ON CONFLICT`, que usa `(pet_id, exercise_id)`.
+  - FK compuesta `(pet_id, user_id)` a `pets` y FK a `exercises`, ambas `ON DELETE CASCADE`.
+  - La base de datos no puede comprobar que el ejercicio sea accesible para el usuario (predefinido o
+    propio): lo hace el repositorio.
 - **Sin relación entre el plan y `training_logs`**: quitar un ejercicio del plan, desactivar un turno o
   eliminar un ejercicio que solo está en planes no toca el historial. Un ejercicio con registros sigue sin
-  poder eliminarse (`EXERCISE_IN_USE`).
-- `training_logs`: nueva columna `exercise_id` (rellenada desde `exercise_levels` y obligatoria), FK
-  compuesta `(level_id, exercise_id)` y columna `shift` **nulable**. Los registros existentes conservan
-  todos sus datos con `shift = NULL` («sin turno»); a ninguno se le asigna un turno.
-- **Índice único parcial** `(pet_id, exercise_id, trained_on, shift) WHERE shift IS NOT NULL`: una sola
-  puntuación por mascota, ejercicio, fecha y turno, y el mismo ejercicio puede puntuarse en varios turnos
-  del mismo día. No afecta a los registros sin turno. Permitirá un `INSERT … ON CONFLICT … DO UPDATE`
-  idempotente (comprobado en el ensayo de la migración).
-- **`down` protegido**: bloquea las tablas y se niega a revertir si hay elementos de plan, turnos
-  desactivados o registros con turno; los registros sin turno se conservan íntegros. No usa `CASCADE`.
+  poder eliminarse (`EXERCISE_IN_USE`). Eliminar una mascota elimina también su plan, sus turnos y sus
+  registros (cascada).
+- `training_logs`: columna `exercise_id` (rellenada desde `exercise_levels` y obligatoria), FK compuesta
+  `(level_id, exercise_id)` y columna `shift` **nulable**. Los registros existentes conservaron todos sus
+  datos con `shift = NULL` («sin turno»); a ninguno se le asignó un turno.
+- **Índice único parcial** `training_logs_shift_slot_key` sobre `(pet_id, exercise_id, trained_on, shift)`
+  `WHERE shift IS NOT NULL`: una sola puntuación por mascota, ejercicio, fecha y turno, y el mismo
+  ejercicio puede puntuarse en varios turnos del mismo día. No afecta a los registros sin turno. Es el
+  árbitro del `INSERT … ON CONFLICT … DO UPDATE` de la puntuación.
+- **Unificación del plan (`unify-plan-across-shifts`)**: la migración transformó las listas por turno que
+  pudieran existir en una lista común. Un ejercicio presente en varios turnos queda una sola vez; el orden
+  común sale de la posición mínima que tenía en cualquiera de ellos (empates: turno anterior, `created_at`,
+  `id`) y se renumera de 0 a n-1. Si una mascota tuviera más de 30 ejercicios **distintos** entre todos sus
+  turnos, la migración **falla sin cambiar nada** (es transaccional). **Información que se pierde y no se
+  recupera al revertir:** en qué turnos concretos estaba cada ejercicio, el orden propio de cada turno y los
+  ids de las filas duplicadas. Es configuración, no historial: no toca `training_logs` ni
+  `pet_training_shifts`.
+- **`down` protegido y aproximado**: `add-training-shifts` bloquea las tablas y se niega a revertir si hay
+  elementos de plan, turnos desactivados o registros con turno; `unify-plan-across-shifts` no destruye
+  datos, pero la reversión es **aproximada**: copia la lista común, con su orden, a los cuatro turnos.
+  Ninguna usa `CASCADE`.
 
-### Despliegue y estado de las bases de datos
+### Contratos compartidos
 
-- `dogapp_test`: migración aplicada. Se validó antes con un ensayo transaccional (con `ROLLBACK`) con datos
-  de prueba y después se aplicó con el ejecutor del proyecto.
-- `dogapp_dev`: **no aplicada.** El código actual ya necesita la migración (el repositorio de registros
-  consulta `exercise_id` y `shift`), de modo que la API de registros y las secciones de historial fallan
-  contra `dogapp_dev` hasta que se aplique. Debe aplicarse solo con autorización expresa y cuando el
-  código de la planificación esté listo.
-- Tras la migración, `training_logs.exercise_id` es obligatorio: el código anterior a la adaptación no
-  puede insertar registros.
+`shared/src/trainingShifts.ts` (turnos, etiquetas y esquema) y `shared/src/trainingPlan.ts`. Todos los
+objetos de petición son estrictos (sin `userId`).
 
-### Contratos compartidos (implementado)
-
-`shared/src/trainingShifts.ts` (turnos, etiquetas y esquema) y `shared/src/trainingPlan.ts`:
-
-- Reemplazo del plan: `{ shifts: [{ shift, enabled, exerciseIds }] }`. Exige los cuatro turnos una vez,
-  como máximo 30 ejercicios por turno y ninguno repetido en un turno; se devuelve siempre en el orden de
-  presentación. Objeto estricto (sin `userId`).
-- Plan de una mascota (`{ plan: { shifts } }`), vista diaria (`{ day }`, con los cuatro turnos, el
-  registro de cada ejercicio o `null` si está sin puntuar y los registros sin turno aparte), y petición
-  de puntuación (`{ levelId, score, notes? }`; mascota, fecha, turno y ejercicio van en la ruta).
-- Registros: `trainingLogSchema` incluye `shift` (turno o `null`); `shiftTrainingLogSchema` (turno
+- **Reemplazo del plan** (`trainingPlanInputSchema`): `{ exerciseIds, shifts: [{ shift, enabled }] }`.
+  `exerciseIds` es la lista común, ordenada, de **como máximo 30** UUID sin repetir; `shifts` incluye los
+  cuatro turnos exactamente una vez (en cualquier orden en la petición; se devuelven siempre en el orden
+  de presentación).
+- **Plan de una mascota** (`{ plan: { shifts, items } }`): los cuatro turnos con su estado y
+  `items: [{ id, position, exercise }]`, comunes a los cuatro.
+- **Vista diaria** (`{ day }`): `date`, los cuatro turnos en orden (cada uno con `enabled` y sus `entries`
+  `{ exercise, planned, suggestedLevelId, log }`) y `legacyLogs` (registros del día sin turno). `log` es
+  `null` si el ejercicio está sin puntuar (nunca un 0 implícito).
+- **Puntuación** (`{ levelId, score, notes? }`): mascota, fecha, turno y ejercicio van en la ruta y no se
+  pueden cambiar.
+- **Registros**: `trainingLogSchema` incluye `shift` (turno o `null`); `shiftTrainingLogSchema` (turno
   obligatorio) y `legacyTrainingLogSchema` (siempre `null`) lo especializan.
-- Códigos de error 409: `SHIFT_DISABLED`, `EXERCISE_NOT_IN_PLAN` y `PLAN_LIMIT_REACHED`. No hay evento de
+- **Errores 409**: `SHIFT_DISABLED`, `EXERCISE_NOT_IN_PLAN` y `PLAN_LIMIT_REACHED`. No hay evento de
   seguridad `plan_limit_reached`.
-- El turno ya se usa en los registros de entrenamiento y en su filtro de consulta (`trainingLogs.ts`).
-  Los contratos específicos del plan, la vista diaria y la puntuación (`trainingPlan.ts`) y los tres
-  códigos 409 **aún no están conectados a ninguna ruta ni pantalla** de planificación diaria.
 
-### Ya adaptado: registros de entrenamiento
+### API
 
-Descrito en «Registros de entrenamiento»: las respuestas incluyen `shift`, `exercise_id` se deriva del
-nivel, `GET /api/training-logs` admite el filtro `shift` y la edición de registros con turno solo permite
-nivel (del mismo ejercicio), puntuación y observaciones.
+Todas exigen sesión (401) y devuelven el mismo 404 para una mascota inexistente o ajena. Las que cambian
+estado exigen además CSRF (403), JSON (415) y `Origin` exacto. El usuario sale siempre de la sesión.
+
+| Método y ruta                                                        | Resultado                                                                                       |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `GET /api/pets/:petId/plan`                                          | 200 `{ plan }`; 404                                                                             |
+| `PUT /api/pets/:petId/plan`                                          | 200 `{ plan }`; 400 validación; 404 mascota o ejercicio no accesibles; 409 `PLAN_LIMIT_REACHED` |
+| `GET /api/pets/:petId/day?date=YYYY-MM-DD`                           | 200 `{ day }`; 400 fecha inválida; 404                                                          |
+| `PUT /api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId` | 200 `{ trainingLog }`; 400; 404; 409 `SHIFT_DISABLED` o `EXERCISE_NOT_IN_PLAN`                  |
+
+- **`PUT …/plan`** reemplaza el plan completo en una transacción: bloquea la fila de la mascota
+  (`FOR UPDATE`), comprueba con `FOR KEY SHARE` que cada ejercicio es predefinido o propio, actualiza el
+  estado de los cuatro turnos (`updated_at` solo cambia si el estado cambia), inserta o reordena la lista
+  común con `ON CONFLICT (pet_id, exercise_id)` (los elementos que se conservan mantienen su `id`) y borra
+  del plan lo que ya no figura, sin tocar `training_logs`. Más de 30 ejercicios devuelve 409
+  `PLAN_LIMIT_REACHED` (y solo si ese es el único problema del cuerpo; si no, 400). `GET …/plan` lee turnos
+  y lista en una instantánea `REPEATABLE READ` de solo lectura.
+- **`GET …/day`** es de solo lectura y no crea registros. `date` es opcional (por defecto, hoy en
+  `Europe/Madrid`) y admite cualquier fecha real: el intervalo de 30 días solo restringe la escritura. En
+  cada uno de los cuatro turnos aparecen **los mismos ejercicios del plan común y en el mismo orden**
+  (`planned: true`); un turno desactivado se devuelve igualmente, con `enabled: false`, sus ejercicios y
+  sus registros del día. Después de los del plan, por `created_at` e `id`, aparecen los ejercicios
+  **retirados del plan que tienen registro de ese turno en la fecha** (`planned: false`, siempre con su
+  `log`), solo en los turnos donde se puntuaron. `suggestedLevelId` es el nivel del último registro de la
+  mascota con ese ejercicio, de cualquier fecha o turno (incluidos los registros sin turno). Los registros
+  sin turno del día van aparte, en `legacyLogs`, y nunca cuentan como puntuación de un turno.
+- **`PUT …/shifts/:shift/exercises/:exerciseId`** puntúa un ejercicio en un turno y fecha de forma
+  **idempotente**: crea el registro o actualiza el de esa mascota, ejercicio, fecha y turno, con
+  `INSERT … ON CONFLICT (pet_id, exercise_id, trained_on, shift) WHERE shift IS NOT NULL DO UPDATE`; solo
+  cambian nivel, puntuación y observaciones, y la fila conserva su `id` y su fecha de creación. No toca
+  los registros de otros turnos, de otras fechas ni los sin turno. Solo escribe si la mascota es del
+  usuario, el ejercicio y el nivel son accesibles, el nivel es del ejercicio, el turno está **activo** y el
+  ejercicio está **en el plan común**. Orden de las comprobaciones: sesión (401), CSRF (403), JSON (415),
+  ruta y cuerpo (400; un `petId` o `exerciseId` mal formado es 404), intervalo de fechas de hoy a hace 30
+  días (400), mascota (404), ejercicio y nivel (404), nivel de otro ejercicio (400 sobre `levelId`),
+  turno desactivado (409 `SHIFT_DISABLED`, que se informa antes que un ejercicio fuera del plan) y
+  ejercicio fuera del plan (409 `EXERCISE_NOT_IN_PLAN`). Toma `FOR SHARE` sobre la fila de la mascota,
+  que coincide con el `FOR UPDATE` de `PUT …/plan`: un cambio de plan en curso termina antes de puntuar
+  y la puntuación ve siempre el plan definitivo.
+- **Historial y ejercicios retirados**: las puntuaciones de un ejercicio que ya no está en el plan no se
+  pueden crear desde la puntuación diaria, pero se conservan y se pueden editar desde el Historial
+  (`PUT /api/training-logs/:id`), que mantiene sus reglas (en un registro con turno solo se cambian nivel,
+  puntuación y observaciones).
+
+### Pruebas
+
+- **Unitarias** (`npm test`): contratos de `shared`, rutas con repositorio simulado
+  (`plan.test.ts`, `day.test.ts`, `dayScore.test.ts`), SQL del repositorio con base simulada
+  (`planRepository.test.ts`, `planRepositoryScore.test.ts`, que comprueban que no se usa la columna
+  `shift` en `pet_plan_items`), migraciones leyendo el SQL (`unifyPlanMigration.test.ts`) y los servicios y
+  componentes del cliente.
+- **Integración** (`npm run test:int`, solo contra `dogapp_test`): `planRepository.int.test.ts`,
+  `dayScore.int.test.ts` y `unifyPlanMigration.int.test.ts`. Cubren, entre otros, los cuatro turnos con los
+  mismos ejercicios y el mismo orden, la conservación del plan al desactivar un turno, la puntuación
+  rechazada en un turno desactivado o con un ejercicio fuera del plan, puntuaciones independientes por
+  turno, registros históricos y ejercicios retirados, idempotencia, intervalo de fechas y concurrencia con
+  los cambios de plan.
+- **Última validación reportada (3 de noviembre de 2026): 1590 tests unitarios y 408 de integración, todos
+  correctos.** Son cifras puntuales de esa ejecución, no una garantía actual: pueden cambiar con cualquier
+  modificación posterior.
 
 ### Pendiente (no implementado)
 
-- Crear los cuatro turnos activos al dar de alta una mascota.
-- Repositorios y rutas: `GET` y `PUT /api/pets/:petId/plan` (reemplazo transaccional, con la fila de la
-  mascota bloqueada, validación de acceso a cada ejercicio y límite de 30), vista diaria
-  `GET /api/pets/:petId/day?date=` (solo lectura: no crea registros) y
-  `PUT /api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId` (puntuación idempotente; rechaza
-  turnos desactivados y ejercicios fuera del plan; el último nivel utilizado por la mascota como
-  sugerencia).
-- Interfaz: editor del plan, pantalla «Entrenar» (menú y ficha de mascota), y etiqueta y filtro de turno
-  en Historial.
+- Interfaz: **editor del plan** y pantalla **«Entrenar»** (entrada en el menú y en la ficha de mascota),
+  que usarán los servicios del cliente ya existentes.
 - Ajustar los textos de borrado de mascota (también se elimina su plan) y de ejercicio (sale de los
-  planes).
+  planes); hoy no los mencionan.
+- Aplicar `add-training-shifts` y `unify-plan-across-shifts` en `dogapp_dev`, con autorización expresa y
+  confirmando la base de destino.
+- **[PROPUESTA]** Filtrar solo los registros «Sin turno» (hoy solo se ven al listar sin filtro de turno).
+  No es un requisito acordado.
 
 ## Pendiente para fases posteriores
 

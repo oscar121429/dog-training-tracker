@@ -17,8 +17,8 @@ canino (mascotas, ejercicios y registros diarios de progreso).
 | 1    | Autenticación y base multiusuario | En curso (esquemas Zod y migración de tablas)    |
 | 2    | Perfil y gestión de mascotas      | En curso (CRUD implementado y migrado)           |
 | 3    | Catálogo de ejercicios            | Implementada                                     |
-| 4    | Registros de entrenamiento        | Registros hechos; turnos migrados solo en test   |
-| 4+   | Planificación diaria por turnos   | Contratos y migración listos; falta el resto     |
+| 4    | Registros de entrenamiento        | Implementada (turnos: ver «4+»)                  |
+| 4+   | Planificación diaria por turnos   | Backend completo; falta la interfaz              |
 | 5    | Panel de progreso                 | No iniciada; hay decisiones pendientes           |
 | 6    | Preparación para producción       | No iniciada                                      |
 
@@ -336,16 +336,19 @@ _La semana de lunes a domingo en `Europe/Madrid` se calculará en la Fase 5, con
 
 ### Planificación diaria por turnos (ampliación de la Fase 4)
 
-**Objetivo**: que cada mascota tenga un plan de entrenamiento por turno y se pueda puntuar cada ejercicio
-de forma independiente en cada turno del día.
+**Objetivo**: que cada mascota tenga un único plan de entrenamiento, común a los cuatro turnos del día, y
+se pueda puntuar cada ejercicio de forma independiente en cada turno.
 
 **Decisiones [DECIDIDO]**
 
 1. **Turnos**: `casa` (contexto doméstico, sin hora), `manana`, `tarde` y `noche`, siempre en ese orden.
-   Los cuatro están activos por defecto en las mascotas nuevas y se pueden activar y desactivar.
-2. **Plan**: cada turno tiene una lista ordenada y reordenable de, como máximo, **30 ejercicios**. Un
-   mismo ejercicio puede estar en varios turnos de una mascota, pero solo una vez en cada uno.
-3. **Conservación**: desactivar un turno no borra su lista ni su historial; quitar un ejercicio del plan
+   Los cuatro están activos por defecto en las mascotas nuevas y se pueden activar y desactivar de forma
+   independiente.
+2. **Plan único y común**: cada mascota tiene una sola lista ordenada y reordenable de, como máximo,
+   **30 ejercicios en total**. Cada ejercicio aparece en los cuatro turnos y en el mismo orden, y solo
+   puede estar una vez en el plan. Lo propio de cada turno es su estado (activo o no) y sus puntuaciones.
+   (Sustituye a la idea inicial de una lista por turno; ver la migración `unify-plan-across-shifts`.)
+3. **Conservación**: desactivar un turno no borra el plan ni su historial; quitar un ejercicio del plan
    no borra sus registros.
 4. **Una puntuación por mascota, ejercicio, fecha y turno.** Volver a puntuar actualiza el registro
    existente (operación idempotente, sin duplicados en solicitudes concurrentes). Sin registro no hay
@@ -353,45 +356,61 @@ de forma independiente en cada turno del día.
 5. **Nivel**: se elige con un selector y se sugiere el último nivel usado para ese ejercicio por esa
    mascota.
 6. **Reglas de «Entrenar»**: no se admiten puntuaciones nuevas en un turno desactivado ni de un ejercicio
-   que no esté en el plan de ese turno. Las puntuaciones históricas de ejercicios retirados del plan se
-   pueden editar desde Historial.
+   que no esté en el plan. Las puntuaciones históricas de ejercicios retirados del plan se pueden editar
+   desde Historial.
 7. **Registros con turno**: solo se pueden modificar el nivel (del mismo ejercicio), la puntuación y las
    observaciones; mascota, fecha, turno y ejercicio son inmutables.
 8. **Registros sin turno**: los anteriores a los turnos y los creados con «Registrar sesión» tienen
    `shift = NULL` («Sin turno»); no se les asigna ningún turno y mantienen sus reglas de edición.
-9. **Interfaz**: el Historial tendrá filtro por turno y etiqueta de turno en cada registro, y el menú una
-   entrada «Entrenar».
+9. **Interfaz**: el Historial tiene filtro por turno y etiqueta de turno en cada registro, y el menú
+   tendrá una entrada «Entrenar» (pendiente).
 10. **Errores**: HTTP 409 con `SHIFT_DISABLED`, `EXERCISE_NOT_IN_PLAN` y `PLAN_LIMIT_REACHED`. No se añade
     el evento de seguridad `plan_limit_reached`.
 
 **Avance** (detalle técnico en `docs/architecture.md`, «Planificación diaria por turnos»)
 
+Estado: **backend completo y probado; interfaz de planificación pendiente.**
+
 Hecho:
 
 - [x] Contratos compartidos (`shared/src/trainingShifts.ts` y `trainingPlan.ts`): turnos, reemplazo del
-      plan, plan de una mascota, vista diaria y petición de puntuación, y los códigos de error anteriores.
-      Con tests unitarios. El turno ya se usa en los registros de entrenamiento y en su filtro de
-      consulta; los contratos específicos del plan, la vista diaria y la puntuación (`trainingPlan.ts`)
-      y los tres códigos 409 **aún no están conectados a ninguna ruta ni pantalla**.
-- [x] Migración `add-training-shifts` y su test estático. Validada con un ensayo transaccional (con
-      `ROLLBACK`) y aplicada en `dogapp_test`; **no aplicada en `dogapp_dev`**.
+      plan, plan de una mascota, vista diaria y petición de puntuación, y los códigos de error 409. Con
+      tests unitarios.
+- [x] Migración `add-training-shifts` (tablas de turnos y plan, y columnas `exercise_id` y `shift` en
+      `training_logs`) y migración `unify-plan-across-shifts` (plan común: sin columna `shift` en
+      `pet_plan_items`, un ejercicio una vez por mascota y máximo de 30 reforzado en la base de datos),
+      con tests estáticos y de integración. **Aplicadas en `dogapp_test`; no aplicadas en `dogapp_dev`.**
+      La unificación pierde en qué turnos estaba cada ejercicio y el orden por turno; no toca el historial.
 - [x] Adaptación de los registros existentes (`training_logs`): las respuestas incluyen `shift`,
-      `exercise_id` se deriva del nivel en el SQL, `GET /api/training-logs` admite el filtro `shift`
-      (solo API, sin control visual) y la edición de registros con turno respeta la regla 7. Con tests
-      unitarios y de integración, que pasan en `dogapp_test` en la última ejecución comunicada.
+      `exercise_id` se deriva del nivel en el SQL, `GET /api/training-logs` admite el filtro `shift` y la
+      edición de registros con turno respeta la regla 7.
+- [x] Los cuatro turnos se crean activos al dar de alta una mascota (misma sentencia que la mascota).
+- [x] Repositorio y rutas del plan: `GET` y `PUT /api/pets/:petId/plan` (reemplazo transaccional con la
+      mascota bloqueada, validación de acceso a cada ejercicio y 409 `PLAN_LIMIT_REACHED`).
+- [x] Vista diaria `GET /api/pets/:petId/day?date=` (solo lectura): los mismos ejercicios y el mismo orden
+      en los cuatro turnos, estado de cada turno, nivel sugerido, registros sin turno aparte y ejercicios
+      retirados del plan que conservan registro.
+- [x] Puntuación idempotente
+      `PUT /api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId`: rechaza turnos desactivados
+      (`SHIFT_DISABLED`) y ejercicios fuera del plan (`EXERCISE_NOT_IN_PLAN`), sin tocar las puntuaciones
+      de otros turnos, y conserva las reglas de fechas (hoy a hace 30 días) y de concurrencia.
+- [x] Cliente: servicios `services/plan.ts` y `services/day.ts` (sin pantalla que los use todavía),
+      componentes `ScoreInput` y `ShiftBadge`, filtro y etiqueta de turno en Historial y edición de
+      registros con turno con los campos inmutables bloqueados.
+- [x] Pruebas: unitarias e integración de plan, vista diaria, puntuación y migración. **Última validación
+      reportada (3 de noviembre de 2026): 1590 tests unitarios y 408 de integración, todos correctos**
+      (cifras puntuales de esa ejecución, no una garantía actual).
 
 Pendiente (no implementado):
 
-- [ ] Crear los cuatro turnos activos al dar de alta una mascota.
-- [ ] Repositorios y rutas del backend: `GET` y `PUT /api/pets/:petId/plan`, vista diaria
-      (`GET /api/pets/:petId/day`) y puntuación idempotente de un ejercicio en un turno.
-- [ ] Interfaz: editor del plan, pantalla «Entrenar» (menú y ficha de mascota), filtro y etiqueta de turno
-      en Historial.
+- [ ] Interfaz: **editor del plan** y pantalla **«Entrenar»** (entrada en el menú y en la ficha de
+      mascota).
 - [ ] Textos de borrado: el de una mascota debe mencionar también su plan, y el de un ejercicio que sale de
       los planes.
-- [ ] Aplicar `add-training-shifts` en `dogapp_dev` (con autorización expresa y cuando el código esté
-      listo). Hasta entonces, la API de registros y el historial fallan contra `dogapp_dev`, porque el
-      código ya consulta `exercise_id` y `shift`.
+- [ ] Aplicar `add-training-shifts` y `unify-plan-across-shifts` en `dogapp_dev` (con autorización expresa,
+      confirmando la base de destino y cuando el código esté listo). Hasta entonces, la API de registros,
+      el historial y el plan fallan contra `dogapp_dev`, porque el código ya consulta `exercise_id` y
+      `shift` y usa el plan unificado.
 - [ ] **[PROPUESTA]** Filtrar solo los registros «Sin turno» (hoy solo se ven al listar sin filtro de
       turno). No es un requisito acordado ni una funcionalidad comprometida.
 
@@ -439,6 +458,18 @@ seguridad sin hallazgos críticos abiertos.
 - Política de datos personales (RGPD): exportación y eliminación de la cuenta.
 - Alcance de la API: ¿solo uso por la web propia o API pública?
 - Estrategia de CI y de ramas.
+
+## Pendientes documentales
+
+Desajustes detectados en la documentación que **no se corrigieron** al actualizarla tras la Tarea 3B (alcance
+limitado a la planificación diaria). Se revisarán más adelante:
+
+- `docs/architecture.md`: el título del documento dice «Arquitectura (Fase 0)», pero el contenido cubre
+  hasta la Fase 4.
+- `docs/architecture.md`: la sección «Autenticación: capa HTTP (Fase 1, Etapas 3 y 4)» describe `TRUST_PROXY`
+  y `LOG_HASH_KEY` como «aplazados» («nada las usa aún»), pero ya están implementados (ver Fase 1, «Avance»).
+- `docs/architecture.md`: la sección final «Pendiente para fases posteriores» (CI, autenticación y
+  sesiones, modelo de datos definitivo) está obsoleta.
 
 ## Pruebas automáticas
 

@@ -1,6 +1,6 @@
 # Dog Training App
 
-Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). Está preparada la base de la **planificación diaria por turnos** (contratos compartidos y migración `add-training-shifts`, aplicada en `dogapp_test` pero **no** en `dogapp_dev`); todavía no existen sus repositorios, rutas ni interfaz (ver «Migraciones» y `docs/roadmap.md`). Quedan el panel de progreso (Fase 5) y la preparación para producción (Fase 6).
+Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). Está implementado el **backend de la planificación diaria por turnos** (un plan común de hasta 30 ejercicios por mascota, cuatro turnos con estado y puntuaciones independientes, vista diaria y puntuación idempotente); **falta su interfaz** (editor del plan y pantalla «Entrenar»). Sus migraciones (`add-training-shifts` y `unify-plan-across-shifts`) están aplicadas en `dogapp_test` pero **no** en `dogapp_dev` (ver «Migraciones» y `docs/roadmap.md`). Quedan el panel de progreso (Fase 5) y la preparación para producción (Fase 6).
 
 ## Requisitos
 
@@ -57,15 +57,17 @@ Comprobación: abre <http://localhost:5173> o `curl http://localhost:3000/api/he
 
 ## Scripts
 
-| Script                                | Acción                                            |
-| ------------------------------------- | ------------------------------------------------- |
-| `npm run build`                       | Compila shared, server y client                   |
-| `npm run typecheck`                   | TypeScript en todos los workspaces                |
-| `npm test`                            | Pruebas del servidor (Vitest + Supertest)         |
-| `npm run lint`                        | ESLint                                            |
-| `npm run format` / `format:check`     | Prettier                                          |
-| `npm run migrate:up` / `migrate:down` | Aplica / revierte una migración (node-pg-migrate) |
-| `npm run migrate:create -- nombre`    | Crea una migración SQL nueva                      |
+| Script                                          | Acción                                            |
+| ----------------------------------------------- | ------------------------------------------------- |
+| `npm run build`                                 | Compila shared, server y client                   |
+| `npm run typecheck`                             | TypeScript en todos los workspaces                |
+| `npm test`                                      | Pruebas unitarias (servidor y cliente, Vitest)    |
+| `npm run test:int`                              | Pruebas de integración, solo contra `dogapp_test` |
+| `npm run migrate:up:test` / `migrate:down:test` | Migraciones solo en `dogapp_test`                 |
+| `npm run lint`                                  | ESLint                                            |
+| `npm run format` / `format:check`               | Prettier                                          |
+| `npm run migrate:up` / `migrate:down`           | Aplica / revierte una migración (node-pg-migrate) |
+| `npm run migrate:create -- nombre`              | Crea una migración SQL nueva                      |
 
 ## Pruebas
 
@@ -74,8 +76,12 @@ npm test                       # una pasada (desde la raíz)
 npm run test:watch -w server   # modo watch
 ```
 
-Vitest + Supertest en `server/`. Las pruebas no necesitan `.env` ni PostgreSQL: usan
-`createApp({ checkDatabase })` con una comprobación simulada y no abren puertos.
+Vitest + Supertest en `server/` (el mismo comando ejecuta también los tests del cliente). Las pruebas no
+necesitan `.env` ni PostgreSQL: usan `createApp({ checkDatabase })` con una comprobación simulada y no
+abren puertos.
+
+Última validación reportada (3 de noviembre de 2026): **1590 tests unitarios y 408 de integración, todos
+correctos**. Son cifras puntuales de esa ejecución, no una garantía actual: cambian con el código.
 
 ### Pruebas de integración (con PostgreSQL)
 
@@ -142,23 +148,37 @@ Migraciones actuales:
 - `1793600000000_add-training-shifts`: **aplicada en `dogapp_test` y NO aplicada en `dogapp_dev`.**
   Base de la planificación diaria por turnos (`casa`, `manana`, `tarde`, `noche`):
   - Crea `pet_training_shifts` (un turno por mascota con su estado activo o no; las mascotas existentes
-    reciben los cuatro turnos activos) y `pet_plan_items` (la lista ordenada de ejercicios de cada turno,
-    con un máximo de 30 por turno reforzado en la base de datos, y un mismo ejercicio no puede repetirse
-    en un turno pero sí estar en varios).
+    reciben los cuatro turnos activos, y las nuevas los reciben al darse de alta) y `pet_plan_items` (la
+    lista ordenada de ejercicios de la mascota; esta migración la crea con una lista por turno, que la
+    siguiente unifica).
   - Amplía `training_logs`: nueva columna `exercise_id` (rellenada y obligatoria; la FK de `level_id`
     pasa a ser compuesta `(level_id, exercise_id)`) y columna `shift`, **nulable**: los registros
     existentes conservan sus datos con `shift = NULL` («sin turno»). Un índice único parcial permite una
     sola puntuación por mascota, ejercicio, fecha y turno cuando hay turno.
   - Su `down` se niega a revertir si hay elementos de plan, turnos desactivados o registros con turno.
-  - **El código actual ya la necesita:** la API de registros (`/api/training-logs`) y las secciones de
-    historial consultan `training_logs.exercise_id` y `shift`, así que fallarán contra `dogapp_dev`
-    mientras no se aplique. No arranques la aplicación contra `dogapp_dev` para probar los registros
-    hasta migrarla (con autorización).
+- `1793700000000_unify-plan-across-shifts`: **aplicada en `dogapp_test` y NO aplicada en `dogapp_dev`.**
+  Convierte el plan en **uno solo por mascota, común a los cuatro turnos**:
+  - `pet_plan_items` pierde la columna `shift`; un ejercicio aparece una sola vez por mascota y el máximo
+    de 30 ejercicios (posiciones 0 a 29, únicas por mascota) lo refuerza la base de datos.
+  - Las listas por turno que existieran se colapsan en una lista común (el orden sale de la posición
+    mínima de cada ejercicio). Si una mascota tuviera más de 30 ejercicios **distintos** entre sus turnos,
+    la migración **falla sin cambiar nada**.
+  - **Pierde información de configuración** que no se recupera al revertir: en qué turnos concretos estaba
+    cada ejercicio y el orden propio de cada turno. No toca `training_logs` (puntuaciones e historial) ni
+    el estado de los turnos.
+  - Su `down` no destruye datos, pero es **aproximado**: copia la lista común, con su orden, a los cuatro
+    turnos.
+- **Estado de las bases de datos:** `dogapp_test` tiene aplicadas todas las migraciones, incluidas las dos
+  anteriores; `dogapp_dev` **sigue pendiente de ambas**.
+  **El código actual ya las necesita:** la API de registros (`/api/training-logs`), el historial y la
+  planificación (`/api/pets/:petId/plan` y `/day`) consultan `training_logs.exercise_id` y `shift` y usan
+  el plan unificado, así que fallarán contra `dogapp_dev` mientras no se apliquen. No arranques la
+  aplicación contra `dogapp_dev` para probar esas secciones hasta migrarla (con autorización).
 
   Procedimiento (solo con autorización expresa y confirmando la base de destino): primero en
   `dogapp_test` con `npm run migrate:up:test` y después `npm run test:int`; revisar; y solo entonces
-  `npm run migrate:up` en `dogapp_dev`. Para volver atrás en pruebas: `npm run migrate:down:test`
-  (revierte solo la última).
+  `npm run migrate:up` en `dogapp_dev` (aplica las dos pendientes). Para volver atrás en pruebas:
+  `npm run migrate:down:test` (revierte solo la última).
 
 ## Seguridad
 
