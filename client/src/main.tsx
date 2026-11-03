@@ -1,13 +1,16 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { App } from './App';
 import './index.css';
 
+// Router de datos (necesario para `useBlocker`). Se crea una sola vez, a nivel de módulo: fuera de React
+// y de StrictMode, para que no se recree al montar. Las rutas siguen definidas en App.tsx (rutas
+// descendientes bajo el comodín).
+const router = createBrowserRouter([{ path: '*', element: <App /> }]);
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <RouterProvider router={router} />
   </StrictMode>,
 );

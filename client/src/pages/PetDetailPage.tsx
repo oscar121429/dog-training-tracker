@@ -139,9 +139,14 @@ export const PetDetailPage = () => {
                 </span>
                 <h1 className="truncate text-2xl font-bold tracking-tight">{state.data.name}</h1>
               </div>
-              <Link to={`/app/mascotas/${state.data.id}/editar`} className={secondaryButtonClass}>
-                Editar
-              </Link>
+              <div className="flex flex-wrap gap-2">
+                <Link to={`/app/mascotas/${state.data.id}/plan`} className={secondaryButtonClass}>
+                  Editar plan
+                </Link>
+                <Link to={`/app/mascotas/${state.data.id}/editar`} className={secondaryButtonClass}>
+                  Editar
+                </Link>
+              </div>
             </div>
 
             <dl className="mt-6 grid gap-5 sm:grid-cols-2">

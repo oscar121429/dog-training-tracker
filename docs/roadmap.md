@@ -18,7 +18,7 @@ canino (mascotas, ejercicios y registros diarios de progreso).
 | 2    | Perfil y gestión de mascotas      | En curso (CRUD implementado y migrado)           |
 | 3    | Catálogo de ejercicios            | Implementada                                     |
 | 4    | Registros de entrenamiento        | Implementada (turnos: ver «4+»)                  |
-| 4+   | Planificación diaria por turnos   | Backend completo; falta la interfaz              |
+| 4+   | Planificación diaria por turnos   | Backend y editor del plan; falta «Entrenar»      |
 | 5    | Panel de progreso                 | No iniciada; hay decisiones pendientes           |
 | 6    | Preparación para producción       | No iniciada                                      |
 
@@ -369,7 +369,8 @@ se pueda puntuar cada ejercicio de forma independiente en cada turno.
 
 **Avance** (detalle técnico en `docs/architecture.md`, «Planificación diaria por turnos»)
 
-Estado: **backend completo y probado; interfaz de planificación pendiente.**
+Estado: **backend completo y probado; editor del plan implementado (probado con tests unitarios, sin
+verificar en un navegador ni contra `dogapp_dev`); pantalla «Entrenar» pendiente.**
 
 Hecho:
 
@@ -394,17 +395,37 @@ Hecho:
       `PUT /api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId`: rechaza turnos desactivados
       (`SHIFT_DISABLED`) y ejercicios fuera del plan (`EXERCISE_NOT_IN_PLAN`), sin tocar las puntuaciones
       de otros turnos, y conserva las reglas de fechas (hoy a hace 30 días) y de concurrencia.
-- [x] Cliente: servicios `services/plan.ts` y `services/day.ts` (sin pantalla que los use todavía),
-      componentes `ScoreInput` y `ShiftBadge`, filtro y etiqueta de turno en Historial y edición de
-      registros con turno con los campos inmutables bloqueados.
+- [x] Cliente: servicios `services/plan.ts` y `services/day.ts`, componentes `ScoreInput` y `ShiftBadge`,
+      filtro y etiqueta de turno en Historial y edición de registros con turno con los campos
+      inmutables bloqueados. `services/plan.ts` lo usa ya el editor del plan; `services/day.ts` sigue sin
+      pantalla que lo use («Entrenar»).
+- [x] **Editor del plan** (`/app/mascotas/:petId/plan`, con «Editar plan» en la ficha de la mascota):
+      lista común de hasta 30 ejercicios con «Subir», «Bajar» y «Quitar» (sin arrastrar y soltar), añadir
+      desde el catálogo (con búsqueda y filtros), contador «N / 30», interruptor independiente de cada
+      turno, «Guardar cambios» (un único `PUT`, que reconstruye el borrador con la respuesta del servidor) y
+      «Descartar cambios». Se puede guardar un plan vacío. Quitar un ejercicio o desactivar un turno no
+      borra registros. Lógica de edición en `lib/planEdit.ts`; componentes en `components/plan/`.
+- [x] **Protección de cambios sin guardar** del editor: el cliente pasa a un router de datos
+      (`createBrowserRouter` + `RouterProvider`; las rutas siguen en `App.tsx`) para usar `useBlocker`, que
+      detiene enlaces, Atrás/Adelante y `navigate()`; `beforeunload` cubre recarga y cierre de pestaña, y
+      cerrar sesión pregunta antes de tocar la sesión. Un único aviso modal («Seguir editando» / «Salir sin
+      guardar»), con fondo `inert`, foco atrapado y devuelto al cerrar, que se cierra solo si los cambios
+      desaparecen. Ver `docs/architecture.md`.
 - [x] Pruebas: unitarias e integración de plan, vista diaria, puntuación y migración. **Última validación
-      reportada (3 de noviembre de 2026): 1590 tests unitarios y 408 de integración, todos correctos**
-      (cifras puntuales de esa ejecución, no una garantía actual).
+      de integración reportada (3 de noviembre de 2026): 408 tests de integración correctos.** Con el
+      editor del plan, `npm test` dio ese mismo día **1819 tests unitarios correctos** (86 archivos; 562
+      tests en 30 archivos del cliente). Son cifras puntuales de esas ejecuciones, no una garantía
+      actual. `test:int` no se ha vuelto a ejecutar con los cambios del editor (no tocan el servidor).
 
 Pendiente (no implementado):
 
-- [ ] Interfaz: **editor del plan** y pantalla **«Entrenar»** (entrada en el menú y en la ficha de
-      mascota).
+- [ ] Interfaz: pantalla **«Entrenar»** (entrada en el menú y en la ficha de mascota). El editor del plan
+      ya existe.
+- [ ] Probar el editor del plan en un navegador real (foco, lectores de pantalla, Atrás/Adelante y aviso
+      de `beforeunload`), una vez aplicadas las migraciones en `dogapp_dev`: hoy solo hay tests unitarios
+      con servicios simulados.
+- [ ] El bundle del cliente supera los 500 kB de los que avisa Vite tras pasar a un router de datos (no
+      se ha medido si antes también lo hacía).
 - [ ] Textos de borrado: el de una mascota debe mencionar también su plan, y el de un ejercicio que sale de
       los planes.
 - [ ] Aplicar `add-training-shifts` y `unify-plan-across-shifts` en `dogapp_dev` (con autorización expresa,

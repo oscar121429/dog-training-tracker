@@ -1,6 +1,6 @@
 import type { Exercise, Pet, TrainingLog } from '@dog-training/shared';
 import { render } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router-dom';
 import { App } from '../App';
 
 // Utilidades de las pruebas de componentes. Se renderiza la aplicación real (rutas, AuthProvider y
@@ -9,13 +9,17 @@ import { App } from '../App';
 export const USER = { id: '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10', email: 'ana@example.com' };
 export const SESSION = { user: USER, csrfToken: 'csrf-token-de-prueba' };
 
+type Entry = string | { pathname: string; state?: unknown };
+
+// Renderiza unas rutas con el mismo tipo de router que la aplicación (un router de datos, en memoria).
+// Devuelve también el router, para navegar desde el test (p. ej. `router.navigate(-1)` es «Atrás»).
+export const renderRoutes = (routes: RouteObject[], entry: Entry) => {
+  const router = createMemoryRouter(routes, { initialEntries: [entry] });
+  return { ...render(<RouterProvider router={router} />), router };
+};
+
 // `entry` puede ser una ruta o { pathname, state } (estado de navegación, p. ej. el origen de una sesión).
-export const renderApp = (entry: string | { pathname: string; state?: unknown }) =>
-  render(
-    <MemoryRouter initialEntries={[entry]}>
-      <App />
-    </MemoryRouter>,
-  );
+export const renderApp = (entry: Entry) => renderRoutes([{ path: '*', element: <App /> }], entry);
 
 // Promesa que se resuelve a mano, para observar los estados intermedios (p. ej. "cargando").
 export const deferred = <T,>() => {

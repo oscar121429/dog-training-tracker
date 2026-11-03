@@ -464,11 +464,11 @@ las migraciones pendientes y vacía las tablas de `dogapp_test` (ver `README.md`
 
 ## Planificación diaria por turnos
 
-**Estado: backend implementado y probado; interfaz pendiente.** Existen los contratos compartidos, las
-migraciones, el repositorio y las rutas del plan, la vista diaria y la puntuación idempotente, y los
-turnos se crean al dar de alta una mascota. Todavía **no existe** ninguna pantalla de planificación: ni el
-editor del plan ni «Entrenar» (los servicios del cliente `services/plan.ts` y `services/day.ts` existen,
-pero ninguna página los usa). Ver «Pendiente (no implementado)».
+**Estado: backend implementado y probado; editor del plan implementado; «Entrenar» pendiente.** Existen
+los contratos compartidos, las migraciones, el repositorio y las rutas del plan, la vista diaria y la
+puntuación idempotente, y los turnos se crean al dar de alta una mascota. En el cliente existe el **editor
+del plan** (ver «Editor del plan (cliente)»), que usa `services/plan.ts`. Todavía **no existe** la pantalla
+«Entrenar» (`services/day.ts` existe, pero ninguna página lo usa). Ver «Pendiente (no implementado)».
 
 **Estado de las bases de datos:** `dogapp_test` tiene aplicadas las migraciones `add-training-shifts` y
 `unify-plan-across-shifts`. `dogapp_dev` **no tiene ninguna de las dos** (sigue pendiente de ambas): el
@@ -602,6 +602,62 @@ estado exigen además CSRF (403), JSON (415) y `Origin` exacto. El usuario sale 
   (`PUT /api/training-logs/:id`), que mantiene sus reglas (en un registro con turno solo se cambian nivel,
   puntuación y observaciones).
 
+### Editor del plan (cliente)
+
+Ruta `/app/mascotas/:petId/plan` (zona privada, tras `RequireAuth` y dentro de `AppShell`), a la que se
+llega con «Editar plan» desde la ficha de cada mascota. `PlanEditorPage` carga la mascota (`getPet`), el
+plan (`getPlan`) y el catálogo (`listExercises`) con `useRemote`, y edita un **borrador local**; un único
+`PUT /api/pets/:petId/plan` (`replacePlan`) lo envía entero y la respuesta del servidor pasa a ser el plan
+guardado.
+
+- **Lógica** (`lib/planEdit.ts`, funciones puras e inmutables): `toDraft`, `addExercise` (al final, sin
+  duplicados y sin pasar de 30), `removeExercise`, `moveUp`, `moveDown`, `setShiftEnabled`, `toInput` e
+  `isDirty`. Las reglas de validación siguen siendo las de los esquemas compartidos, que el servidor
+  vuelve a aplicar.
+- **Componentes** (`components/plan/`, `ShiftToggle`): `ShiftToggles` (cuatro interruptores en orden fijo),
+  `PlanList` (Subir, Bajar y Quitar; anuncios de posición y gestión del foco) y `ExercisePicker` (ejercicios
+  que aún no están en el plan, con búsqueda por nombre, categoría y dificultad; límite de 30).
+- **Errores de guardado**: 409 `PLAN_LIMIT_REACHED` (límite de 30), 404 (la mascota o un ejercicio ya no
+  están disponibles; ofrece recargar y avisa de que se pierden los cambios), 400, error de red (el
+  borrador se conserva para reintentar) y 401/403 (se vuelve a comprobar la sesión; esto sustituye la
+  pantalla por «Comprobando tu sesión…», así que en ese caso el borrador se pierde).
+
+#### Router y protección de cambios sin guardar
+
+El cliente usa un **router de datos**: `main.tsx` crea `createBrowserRouter([{ path: '*', element: <App /> }])`
+a nivel de módulo y lo monta con `RouterProvider`; `App.tsx` conserva sus `<Routes>` como rutas
+descendientes, de modo que las URLs no cambian. Los tests usan `createMemoryRouter` en `testing/helpers.tsx`
+(`renderApp` mantiene su firma; `renderRoutes` permite rutas propias y devuelve el router). Se hizo para poder
+usar `useBlocker`, que un `BrowserRouter` no admite.
+
+`useUnsavedChangesGuard(dirty)` (`lib/`) combina tres mecanismos con un único aviso («Seguir editando» /
+«Salir sin guardar»):
+
+- `useBlocker`: enlaces, Atrás/Adelante y `navigate()`, solo si cambia la ruta o la consulta.
+  «Seguir editando» es `blocker.reset()` y «Salir sin guardar», `blocker.proceed()`.
+- `useBeforeUnload`: recarga, cierre de pestaña y salida a otro sitio, con el aviso propio del navegador
+  (su texto no se puede personalizar).
+- **Cierre de sesión**: `useSignOut` no puede apoyarse en `useBlocker`, porque primero cierra la sesión en el
+  servidor y después navega. Por eso la pantalla se registra en un contexto compartido
+  (`lib/unsavedChanges.tsx`, proveedor en `AppShell`): `useSignOut` pregunta con `confirmLeave()` antes de
+  llamar a `signOut()`, y solo tras un cierre confirmado llama a `release()` para que el propio guardián no
+  bloquee el `navigate('/login')` posterior. Fuera del proveedor (pantallas públicas) no hace nada.
+
+**Aviso de salida** (`components/UnsavedChangesDialog.tsx`): diálogo modal (`role="alertdialog"`,
+`aria-modal="true"`) pintado en un portal de `<body>`. Mientras está abierto, el resto de hijos de `<body>`
+quedan `inert`; el foco entra en «Seguir editando», Tab y Mayús+Tab circulan solo por el diálogo, Escape
+equivale a «Seguir editando», y al cerrarse se quita `inert` y el foco vuelve al elemento que lo tenía
+(el enlace pulsado o el botón de cerrar sesión, si siguen en el documento). Si los cambios desaparecen con
+el aviso abierto (se guarda, se descarta o se deshacen a mano), el aviso se cierra solo y la navegación
+detenida se cancela con `blocker.reset()`: se permanece en la página, nunca se navega sin una decisión.
+
+Limitaciones: la protección se ha probado con tests en jsdom, no en un navegador real. jsdom no aplica
+`inert` ni el orden real de tabulación, así que el atributo `inert` y la trampa de foco se comprueban por
+su efecto en el DOM, no por el comportamiento del navegador; tampoco se han probado el aviso de
+`beforeunload`, el parpadeo de la URL al bloquear Atrás/Adelante ni los lectores de pantalla. Una sesión
+caducada al guardar (401) pierde el borrador, como se indica arriba. El guardado sustituye el plan
+entero (el último que guarda gana) y no hay control de concurrencia entre pestañas ni dispositivos.
+
 ### Pruebas
 
 - **Unitarias** (`npm test`): contratos de `shared`, rutas con repositorio simulado
@@ -615,14 +671,18 @@ estado exigen además CSRF (403), JSON (415) y `Origin` exacto. El usuario sale 
   rechazada en un turno desactivado o con un ejercicio fuera del plan, puntuaciones independientes por
   turno, registros históricos y ejercicios retirados, idempotencia, intervalo de fechas y concurrencia con
   los cambios de plan.
-- **Última validación reportada (3 de noviembre de 2026): 1590 tests unitarios y 408 de integración, todos
-  correctos.** Son cifras puntuales de esa ejecución, no una garantía actual: pueden cambiar con cualquier
-  modificación posterior.
+- **Última validación reportada (3 de noviembre de 2026): 1819 tests unitarios correctos** (`npm test`, 86
+  archivos; 562 tests en 30 archivos del cliente) **y 408 de integración correctos**. Los de integración
+  son de la validación anterior del mismo día y no se han vuelto a ejecutar desde los cambios del cliente
+  (no tocan el servidor). Son cifras puntuales de esas ejecuciones, no una garantía actual: pueden
+  cambiar con cualquier modificación posterior.
 
 ### Pendiente (no implementado)
 
-- Interfaz: **editor del plan** y pantalla **«Entrenar»** (entrada en el menú y en la ficha de mascota),
-  que usarán los servicios del cliente ya existentes.
+- Interfaz: pantalla **«Entrenar»** (entrada en el menú y en la ficha de mascota), que usará
+  `services/day.ts`. El editor del plan ya existe.
+- Verificar el editor del plan en un navegador real y contra una base de desarrollo con las migraciones
+  aplicadas: hoy solo hay tests unitarios con servicios simulados.
 - Ajustar los textos de borrado de mascota (también se elimina su plan) y de ejercicio (sale de los
   planes); hoy no los mencionan.
 - Aplicar `add-training-shifts` y `unify-plan-across-shifts` en `dogapp_dev`, con autorización expresa y

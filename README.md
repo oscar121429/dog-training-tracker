@@ -1,6 +1,6 @@
 # Dog Training App
 
-Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). Está implementado el **backend de la planificación diaria por turnos** (un plan común de hasta 30 ejercicios por mascota, cuatro turnos con estado y puntuaciones independientes, vista diaria y puntuación idempotente); **falta su interfaz** (editor del plan y pantalla «Entrenar»). Sus migraciones (`add-training-shifts` y `unify-plan-across-shifts`) están aplicadas en `dogapp_test` pero **no** en `dogapp_dev` (ver «Migraciones» y `docs/roadmap.md`). Quedan el panel de progreso (Fase 5) y la preparación para producción (Fase 6).
+Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). Está implementado el **backend de la planificación diaria por turnos** (un plan común de hasta 30 ejercicios por mascota, cuatro turnos con estado y puntuaciones independientes, vista diaria y puntuación idempotente); su interfaz está a medias: **el editor del plan existe** (`/app/mascotas/:petId/plan`, con «Editar plan» en la ficha de la mascota) y **falta la pantalla «Entrenar»**. Sus migraciones (`add-training-shifts` y `unify-plan-across-shifts`) están aplicadas en `dogapp_test` pero **no** en `dogapp_dev` (ver «Migraciones» y `docs/roadmap.md`). Quedan el panel de progreso (Fase 5) y la preparación para producción (Fase 6).
 
 ## Requisitos
 
@@ -80,8 +80,10 @@ Vitest + Supertest en `server/` (el mismo comando ejecuta también los tests del
 necesitan `.env` ni PostgreSQL: usan `createApp({ checkDatabase })` con una comprobación simulada y no
 abren puertos.
 
-Última validación reportada (3 de noviembre de 2026): **1590 tests unitarios y 408 de integración, todos
-correctos**. Son cifras puntuales de esa ejecución, no una garantía actual: cambian con el código.
+Última validación reportada (3 de noviembre de 2026): **1819 tests unitarios correctos** (`npm test`, 86
+archivos) y **408 de integración correctos**. Los de integración son de la validación anterior del mismo
+día y no se han vuelto a ejecutar desde los cambios del cliente (el editor del plan no toca el servidor).
+Son cifras puntuales de esas ejecuciones, no una garantía actual: cambian con el código.
 
 ### Pruebas de integración (con PostgreSQL)
 

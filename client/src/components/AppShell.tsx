@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useSignOut } from '../auth/useSignOut';
+import { UnsavedChangesProvider } from '../lib/unsavedChanges';
 import { Icon, type IconName } from './icons';
 import { PendingBadge, secondaryButtonClass } from './ui';
 
@@ -85,7 +86,7 @@ const Brand = () => (
   </Link>
 );
 
-export const AppShell = () => {
+const AppFrame = () => {
   const { state } = useAuth();
   const { closing, failed, run } = useSignOut();
   const [navOpen, setNavOpen] = useState(false);
@@ -201,3 +202,11 @@ export const AppShell = () => {
     </div>
   );
 };
+
+// El proveedor envuelve el marco entero: la cabecera (cerrar sesión) y la página (Outlet) comparten el
+// registro de cambios sin guardar.
+export const AppShell = () => (
+  <UnsavedChangesProvider>
+    <AppFrame />
+  </UnsavedChangesProvider>
+);
