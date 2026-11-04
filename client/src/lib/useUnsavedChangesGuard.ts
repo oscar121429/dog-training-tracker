@@ -96,5 +96,9 @@ export const useUnsavedChangesGuard = (active: boolean) => {
     setAsking(false);
   };
 
-  return { open, stay, leave };
+  // Ruta a la que se intentaba ir (solo con una navegación del router detenida); null en otros casos,
+  // como el cierre de sesión. Permite elegir el texto del aviso.
+  const nextPath = blocker.state === 'blocked' ? blocker.location.pathname : null;
+
+  return { open, stay, leave, nextPath };
 };

@@ -328,9 +328,9 @@ modo existiera, nunca se resuelve.
 
 Implementado en el código. La migración `1793500000000_create-training-logs` está aplicada en
 `dogapp_dev` y en `dogapp_test`. La adaptación posterior de `training_logs` a los turnos (columnas
-`exercise_id` y `shift`) depende de la migración `1793600000000_add-training-shifts`, que está aplicada
-en `dogapp_test` pero **no en `dogapp_dev`** (igual que `1793700000000_unify-plan-across-shifts`; ver
-«Planificación diaria por turnos» y `README.md`, «Migraciones»).
+`exercise_id` y `shift`) depende de la migración `1793600000000_add-training-shifts`, aplicada en
+`dogapp_dev` y en `dogapp_test` (igual que `1793700000000_unify-plan-across-shifts`; ver «Planificación
+diaria por turnos» y `README.md`, «Migraciones»).
 
 ### Modelo de datos
 
@@ -464,17 +464,17 @@ las migraciones pendientes y vacía las tablas de `dogapp_test` (ver `README.md`
 
 ## Planificación diaria por turnos
 
-**Estado: backend implementado y probado; editor del plan implementado; «Entrenar» pendiente.** Existen
+**Estado: backend, editor del plan y pantalla «Entrenar» implementados y probados con tests unitarios.** Existen
 los contratos compartidos, las migraciones, el repositorio y las rutas del plan, la vista diaria y la
-puntuación idempotente, y los turnos se crean al dar de alta una mascota. En el cliente existe el **editor
-del plan** (ver «Editor del plan (cliente)»), que usa `services/plan.ts`. Todavía **no existe** la pantalla
-«Entrenar» (`services/day.ts` existe, pero ninguna página lo usa). Ver «Pendiente (no implementado)».
+puntuación idempotente, y los turnos se crean al dar de alta una mascota. En el cliente existen el **editor
+del plan** (ver «Editor del plan (cliente)», que usa `services/plan.ts`) y la pantalla **«Entrenar»** (ver
+«Pantalla «Entrenar» (cliente)», que usa `services/day.ts`). Ver «Pendiente (no implementado)».
 
-**Estado de las bases de datos:** `dogapp_test` tiene aplicadas las migraciones `add-training-shifts` y
-`unify-plan-across-shifts`. `dogapp_dev` **no tiene ninguna de las dos** (sigue pendiente de ambas): el
-código actual ya las necesita (los registros consultan `exercise_id` y `shift`, y el plan usa el esquema
-unificado), así que la API de registros, el historial y las rutas del plan fallan contra `dogapp_dev`
-hasta que se apliquen, solo con autorización expresa y confirmando la base de destino.
+**Estado de las bases de datos:** `dogapp_dev` y `dogapp_test` tienen aplicadas las migraciones
+`add-training-shifts` y `unify-plan-across-shifts` (`dogapp_dev` desde el 4 de noviembre de 2026, tras una
+copia de seguridad y un ensayo con sus datos en `dogapp_test`). Los registros anteriores a los turnos
+conservan sus datos con `shift = NULL`. Con planes o puntuaciones por turno ya creados, el `down` de
+`add-training-shifts` se niega a revertir; la vía de retorno es una copia de seguridad.
 
 ### Modelo del plan
 
@@ -643,7 +643,9 @@ usar `useBlocker`, que un `BrowserRouter` no admite.
   llamar a `signOut()`, y solo tras un cierre confirmado llama a `release()` para que el propio guardián no
   bloquee el `navigate('/login')` posterior. Fuera del proveedor (pantallas públicas) no hace nada.
 
-**Aviso de salida** (`components/UnsavedChangesDialog.tsx`): diálogo modal (`role="alertdialog"`,
+**Aviso de salida** (`components/UnsavedChangesDialog.tsx`, reutilizado por el editor del plan y por
+«Entrenar»; sus textos se personalizan con las props opcionales `title`, `description`, `stayLabel` y
+`leaveLabel`, y los predeterminados son los del editor del plan): diálogo modal (`role="alertdialog"`,
 `aria-modal="true"`) pintado en un portal de `<body>`. Mientras está abierto, el resto de hijos de `<body>`
 quedan `inert`; el foco entra en «Seguir editando», Tab y Mayús+Tab circulan solo por el diálogo, Escape
 equivale a «Seguir editando», y al cerrarse se quita `inert` y el foco vuelve al elemento que lo tenía
@@ -658,6 +660,69 @@ su efecto en el DOM, no por el comportamiento del navegador; tampoco se han prob
 caducada al guardar (401) pierde el borrador, como se indica arriba. El guardado sustituye el plan
 entero (el último que guarda gana) y no hay control de concurrencia entre pestañas ni dispositivos.
 
+### Pantalla «Entrenar» (cliente)
+
+Rutas (zona privada, tras `RequireAuth` y dentro de `AppShell`, sin comprobaciones de sesión propias):
+`/app/entrenar` (`TrainingPetSelectPage`: elegir mascota, también si solo hay una; estados de carga,
+error con «Reintentar» y vacío con acceso a añadir una mascota) y `/app/entrenar/:petId/:fecha?`
+(`TrainingDayPage`). La fecha es opcional en **una sola ruta** para que cambiar de día no desmonte la
+pantalla. Accesos: entrada «Entrenar» del menú (activa en cualquiera de sus rutas) y botón «Entrenar» en
+la ficha de la mascota. No hay mascota activa persistente: la mascota y la fecha viven solo en la URL.
+
+- **Fechas** (`lib/trainingDate.ts`, sobre las utilidades de `shared/src/trainingDates.ts`): todo se
+  calcula en `Europe/Madrid` a partir de un instante recibido por parámetro, nunca con la zona del
+  navegador. `resolveRouteDate` decide qué se muestra: sin fecha, hoy; fecha de hoy a 30 días atrás, esa
+  fecha; cualquier otra (inválida, futura o anterior) se sustituye por hoy con `replace`. El turno inicial
+  (`initialShift`) es el del momento si se ve hoy (mañana 06:00–12:00, tarde 12:00–20:00, noche
+  20:00–06:00, con el límite inicial incluido) y Casa en otros días; Casa nunca se elige por la hora.
+- **Borradores** (`lib/trainingDayEdit.ts`, funciones puras e inmutables): el estado es el día de la API
+  más un mapa de borradores por tarjeta (`turno:ejercicio`) que guarda **solo** los que difieren de lo
+  guardado, de modo que «hay cambios» es «el mapa no está vacío». El valor inicial de una tarjeta es el
+  registro; si no existe, el último nivel usado (`suggestedLevelId`) sin puntuar; si tampoco, sin nivel. Un
+  0 es una puntuación válida y «sin puntuar» (`null`) nunca se convierte en 0. `lib/trainingDaySave.ts`
+  añade lo necesario para guardar en paralelo: `applySavedLogKeepingNewerDraft` (aplica el registro
+  devuelto y conserva lo escrito después de enviar), `hasEditableChanges` y `pruneUneditableDrafts`.
+- **Componentes** (`components/training/`): `DayNavigator` (anterior, siguiente y «Hoy», dentro del
+  intervalo; sin región `aria-live` propia), `ShiftTabs` (patrón de pestañas con flechas, Inicio y Fin;
+  un turno desactivado sigue siendo seleccionable y se indica con texto), `ExerciseScoreCard` (nivel,
+  puntuación con `ScoreInput`, observaciones con contador, Guardar, Descartar y Quitar puntuación con
+  confirmación; instrucciones y criterio de éxito en `<details>`), `ReadOnlyEntryCard` (ejercicio
+  retirado con registro), `DisabledShiftEntryCard` (ejercicio del plan en un turno desactivado) y
+  `LegacyLogsSection` (registros sin turno). Son de presentación: reciben los datos y avisan con callbacks.
+- **Carga**: `useRemote` con la clave `mascota|fecha` pide `getDay`; una respuesta de otra clave o de una
+  página desmontada se descarta, y mientras no coincida el estado es «cargando». Un 404 muestra «Mascota
+  no encontrada» y un error de red permite reintentar. Los cuatro paneles de turno están siempre en el
+  DOM (`hidden` los no seleccionados) para que los `aria-controls` de las pestañas apunten a elementos
+  existentes. Turnos desactivados, ejercicios retirados y registros sin turno son de solo lectura.
+- **Guardado**: cada tarjeta se guarda con su propia petición (`scoreExercise`), en paralelo con las
+  demás; un conjunto de operaciones en curso por tarjeta evita los envíos duplicados y bloquea solo esa
+  tarjeta. Al confirmarse, el registro devuelto se aplica con la forma funcional de `setState` y solo se
+  retira el borrador de esa tarjeta si coincide con lo guardado: lo escrito mientras tanto y los demás
+  borradores se conservan. No se recarga el día. Errores (el borrador siempre se conserva): 400 (datos no
+  válidos), 401/403 (mensaje neutral y `refresh()` de la sesión; `apiCall` no los distingue), 404 y 409
+  `SHIFT_DISABLED` / `EXERCISE_NOT_IN_PLAN` (ofrecen «Recargar el día», que conserva los borradores que
+  siguen siendo editables y avisa de los que descarta) y error de red (reintento).
+- **Quitar una puntuación**: solo en ejercicios del plan de turnos activos, con confirmación
+  (`deleteTrainingLog`, `DELETE /api/training-logs/:id`). Si tiene éxito se aplica `applyDeletedLog` y se
+  vuelve a pedir el día para recuperar el nivel sugerido, aplicándolo con `reloadDay` sobre el estado
+  actual (sin pisar borradores). Si falla el borrado se conserva el registro; si falla solo la recarga,
+  la puntuación sigue quitada y se avisa con una recarga manual. El foco pasa al contenedor de la tarjeta al
+  confirmar y termina en el selector de nivel (o en «Quitar puntuación» si falló).
+- **Protección de cambios sin guardar**: `useUnsavedChangesGuard` admite un solo registro, así que la
+  pantalla agrupa los borradores editables de todas las tarjetas y las operaciones en curso en un único
+  «hay cambios». Protege cambio de fecha y de mascota, enlaces (incluido el del plan), Atrás/Adelante,
+  cierre de sesión y recarga de la pestaña. El hook devuelve además `nextPath` para elegir el texto del
+  aviso (`lib/unsavedChangesTexts.ts`: cambiar de día, de mascota, salir de «Entrenar», guardado en curso
+  y borrado en curso). Cambiar de pestaña de turno no pregunta.
+- **Anuncios**: una única región `aria-live="polite"` en la página (carga con la fecha, cambio de turno,
+  inicio y fin del guardado, recargas). Los errores de las tarjetas los anuncia su propia alerta y la
+  región no los repite.
+
+Limitaciones: los controles de una tarjeta se bloquean mientras se guarda o se quita (comportamiento de
+`ExerciseScoreCard`); el estado resiste cambios posteriores al envío, pero la interfaz no los permite.
+El DELETE de registros no comprueba turno ni fecha en el servidor. Todo está probado con tests en jsdom,
+no en un navegador real (foco, `beforeunload` y lectores de pantalla, ver «Pendiente»).
+
 ### Pruebas
 
 - **Unitarias** (`npm test`): contratos de `shared`, rutas con repositorio simulado
@@ -671,22 +736,26 @@ entero (el último que guarda gana) y no hay control de concurrencia entre pesta
   rechazada en un turno desactivado o con un ejercicio fuera del plan, puntuaciones independientes por
   turno, registros históricos y ejercicios retirados, idempotencia, intervalo de fechas y concurrencia con
   los cambios de plan.
-- **Última validación reportada (3 de noviembre de 2026): 1819 tests unitarios correctos** (`npm test`, 86
-  archivos; 562 tests en 30 archivos del cliente) **y 408 de integración correctos**. Los de integración
-  son de la validación anterior del mismo día y no se han vuelto a ejecutar desde los cambios del cliente
-  (no tocan el servidor). Son cifras puntuales de esas ejecuciones, no una garantía actual: pueden
-  cambiar con cualquier modificación posterior.
+- **Última validación reportada (4 de noviembre de 2026): 2238 tests unitarios correctos** (`npm test`, 96
+  archivos: 49 del servidor, 7 de `shared` y 40 del cliente) y `npm run build` correcto. Los **408 de
+  integración** son de la validación del 3 de noviembre y no se han vuelto a ejecutar desde los cambios
+  del cliente (no tocan el servidor). Son cifras puntuales de esas ejecuciones, no una garantía actual:
+  pueden cambiar con cualquier modificación posterior.
+- **«Entrenar»** (cliente): `trainingDate`, `trainingDayEdit` y `trainingDaySave` (lógica pura, incluidos
+  los cambios de hora de Madrid), cada componente de `components/training/`, `TrainingDayPage` (carga,
+  fechas, guardado, errores, borrado, foco, protección y anuncios, con servicios simulados y un reloj
+  simulado), `TrainingPetSelectPage` y `TrainingRoutes` (rutas, sesión, menú, ficha y protección con la
+  aplicación real sobre un router de datos en memoria).
 
 ### Pendiente (no implementado)
 
-- Interfaz: pantalla **«Entrenar»** (entrada en el menú y en la ficha de mascota), que usará
-  `services/day.ts`. El editor del plan ya existe.
-- Verificar el editor del plan en un navegador real y contra una base de desarrollo con las migraciones
-  aplicadas: hoy solo hay tests unitarios con servicios simulados.
+- Verificar «Entrenar» y el editor del plan en un navegador real contra `dogapp_dev` (ya migrada): hoy solo
+  hay tests unitarios con servicios simulados.
 - Ajustar los textos de borrado de mascota (también se elimina su plan) y de ejercicio (sale de los
   planes); hoy no los mencionan.
-- Aplicar `add-training-shifts` y `unify-plan-across-shifts` en `dogapp_dev`, con autorización expresa y
-  confirmando la base de destino.
+- `DELETE /api/training-logs/:id` no valida turno activo ni intervalo de fechas (solo lo hace la
+  interfaz); decidir si se endurece en el servidor.
+- `apiCall` agrupa 401 y 403 como «sin sesión»; «Entrenar» muestra un mensaje neutral para ambos.
 - **[PROPUESTA]** Filtrar solo los registros «Sin turno» (hoy solo se ven al listar sin filtro de turno).
   No es un requisito acordado.
 

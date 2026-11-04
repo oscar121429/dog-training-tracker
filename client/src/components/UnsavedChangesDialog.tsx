@@ -2,7 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { createPortal } from 'react-dom';
 import { buttonClass, secondaryButtonClass } from './ui';
 
-// Aviso de «cambios sin guardar» como diálogo modal real. Solo presenta la pregunta: quien lo usa decide
+// Aviso de «cambios sin guardar» como diálogo modal real, reutilizable por cualquier pantalla con
+// borradores (editor del plan, «Entrenar»): los textos se personalizan por props. Solo presenta la pregunta: quien lo usa decide
 // qué hacer con cada respuesta (ver lib/useUnsavedChangesGuard.ts).
 //  - Se pinta en un portal colgado de <body>, fuera del resto de la aplicación, y mientras está abierto
 //    el resto de hijos de <body> quedan `inert` (sin foco, sin clics y fuera del árbol de accesibilidad).
@@ -12,7 +13,18 @@ import { buttonClass, secondaryButtonClass } from './ui';
 //  - Al cerrarse se quita `inert` y el foco vuelve al elemento que lo tenía al abrirse (si sigue en el
 //    documento: p. ej. el enlace pulsado o el botón de cerrar sesión).
 
-interface UnsavedChangesDialogProps {
+// Textos del aviso. Todos son opcionales y, si faltan, se usan los del editor del plan. Hay textos
+// preparados para otras pantallas en lib/unsavedChangesTexts.ts.
+export interface UnsavedChangesDialogTexts {
+  title?: string | undefined;
+  description?: string | undefined;
+  // Botón que cancela la salida (el que recibe el foco y el que cierra Escape).
+  stayLabel?: string | undefined;
+  // Botón que confirma la salida y descarta los cambios.
+  leaveLabel?: string | undefined;
+}
+
+interface UnsavedChangesDialogProps extends UnsavedChangesDialogTexts {
   onStay: () => void;
   onLeave: () => void;
 }
@@ -20,7 +32,14 @@ interface UnsavedChangesDialogProps {
 const FOCUSABLE =
   'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
-export const UnsavedChangesDialog = ({ onStay, onLeave }: UnsavedChangesDialogProps) => {
+export const UnsavedChangesDialog = ({
+  onStay,
+  onLeave,
+  title = 'Hay cambios sin guardar',
+  description = 'Si sales ahora, perderás los cambios que has hecho en el plan.',
+  stayLabel = 'Seguir editando',
+  leaveLabel = 'Salir sin guardar',
+}: UnsavedChangesDialogProps) => {
   const titleId = useId();
   const descriptionId = useId();
   // Contenedor propio en <body> (se crea una vez; se inserta en el documento al montar).
@@ -89,17 +108,17 @@ export const UnsavedChangesDialog = ({ onStay, onLeave }: UnsavedChangesDialogPr
         className="w-full max-w-md rounded-xl border border-amber-300 bg-amber-50 p-4 shadow-xl"
       >
         <h2 id={titleId} className="font-semibold text-amber-950">
-          Hay cambios sin guardar
+          {title}
         </h2>
         <p id={descriptionId} className="mt-1 text-sm text-amber-950">
-          Si sales ahora, perderás los cambios que has hecho en el plan.
+          {description}
         </p>
         <div className="mt-4 flex flex-col-reverse gap-3 sm:flex-row">
           <button type="button" onClick={onLeave} className={secondaryButtonClass}>
-            Salir sin guardar
+            {leaveLabel}
           </button>
           <button type="button" ref={stayButton} onClick={onStay} className={buttonClass}>
-            Seguir editando
+            {stayLabel}
           </button>
         </div>
       </div>

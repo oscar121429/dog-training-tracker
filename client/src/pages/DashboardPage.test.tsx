@@ -24,7 +24,7 @@ afterEach(() => {
 const PENDING = ['Estadísticas'];
 
 describe('Dashboard', () => {
-  it('muestra la navegación: Inicio, Mis mascotas, Ejercicios e Historial son enlaces; el resto figura como pendiente', async () => {
+  it('muestra la navegación: Inicio, Mis mascotas, Entrenar, Ejercicios e Historial son enlaces; el resto figura como pendiente', async () => {
     renderApp('/app');
     const nav = await screen.findByRole('navigation', { name: 'Navegación de la aplicación' });
 
@@ -33,6 +33,9 @@ describe('Dashboard', () => {
     expect(home.getAttribute('aria-current')).toBe('page');
     expect(within(nav).getByRole('link', { name: 'Mis mascotas' }).getAttribute('href')).toBe(
       '/app/mascotas',
+    );
+    expect(within(nav).getByRole('link', { name: 'Entrenar' }).getAttribute('href')).toBe(
+      '/app/entrenar',
     );
     expect(within(nav).getByRole('link', { name: 'Ejercicios' }).getAttribute('href')).toBe(
       '/app/ejercicios',

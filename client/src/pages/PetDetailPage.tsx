@@ -140,6 +140,12 @@ export const PetDetailPage = () => {
                 <h1 className="truncate text-2xl font-bold tracking-tight">{state.data.name}</h1>
               </div>
               <div className="flex flex-wrap gap-2">
+                <Link
+                  to={`/app/entrenar/${encodeURIComponent(state.data.id)}`}
+                  className={buttonClass}
+                >
+                  Entrenar
+                </Link>
                 <Link to={`/app/mascotas/${state.data.id}/plan`} className={secondaryButtonClass}>
                   Editar plan
                 </Link>

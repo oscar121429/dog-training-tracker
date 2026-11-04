@@ -2,6 +2,11 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  planEditorTexts,
+  trainingChangeDayTexts,
+  trainingLeaveTexts,
+} from '../lib/unsavedChangesTexts';
 import { UnsavedChangesDialog } from './UnsavedChangesDialog';
 
 afterEach(cleanup);
@@ -16,12 +21,17 @@ const Page = ({
   opener = true,
   onStay = () => {},
   onLeave = () => {},
+  ...texts
 }: Record<string, unknown>) => (
   <>
     {opener !== false && <button type="button">Abrir</button>}
     <a href="/fuera">Enlace de fondo</a>
     {open === true && (
-      <UnsavedChangesDialog onStay={onStay as () => void} onLeave={onLeave as () => void} />
+      <UnsavedChangesDialog
+        onStay={onStay as () => void}
+        onLeave={onLeave as () => void}
+        {...texts}
+      />
     )}
   </>
 );
@@ -214,5 +224,103 @@ describe('UnsavedChangesDialog: StrictMode', () => {
     unmount();
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(document.querySelectorAll('[inert]')).toHaveLength(0);
+  });
+});
+
+describe('UnsavedChangesDialog: textos', () => {
+  it('sin props usa los textos del editor del plan', () => {
+    render(<UnsavedChangesDialog onStay={() => {}} onLeave={() => {}} />);
+    expect(screen.getByRole('alertdialog', { name: 'Hay cambios sin guardar' })).toBeTruthy();
+    expect(
+      screen.getByText('Si sales ahora, perderás los cambios que has hecho en el plan.'),
+    ).toBeTruthy();
+    expect(stay().textContent).toBe('Seguir editando');
+    expect(leave().textContent).toBe('Salir sin guardar');
+  });
+
+  it('los textos predeterminados coinciden con planEditorTexts', () => {
+    const { unmount } = render(<UnsavedChangesDialog onStay={() => {}} onLeave={() => {}} />);
+    const byDefault = dialog().textContent;
+    unmount();
+    render(<UnsavedChangesDialog onStay={() => {}} onLeave={() => {}} {...planEditorTexts} />);
+    expect(dialog().textContent).toBe(byDefault);
+  });
+
+  it('cambiar de día en «Entrenar»', () => {
+    render(
+      <UnsavedChangesDialog onStay={() => {}} onLeave={() => {}} {...trainingChangeDayTexts} />,
+    );
+    const panel = dialog();
+    expect(panel.getAttribute('aria-labelledby')).toBeTruthy();
+    expect(screen.getByText(/Si cambias de día ahora/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Seguir en este día' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cambiar de día sin guardar' })).toBeTruthy();
+    expect(screen.queryByText(/en el plan/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Seguir editando' })).toBeNull();
+  });
+
+  it('abandonar «Entrenar»', () => {
+    render(<UnsavedChangesDialog onStay={() => {}} onLeave={() => {}} {...trainingLeaveTexts} />);
+    expect(screen.getByText(/Si sales de Entrenar ahora/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Seguir entrenando' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Salir sin guardar' })).toBeTruthy();
+  });
+
+  it('se puede personalizar solo una parte; el resto conserva el valor predeterminado', () => {
+    render(<UnsavedChangesDialog onStay={() => {}} onLeave={() => {}} title="Otro título" />);
+    expect(screen.getByRole('alertdialog', { name: 'Otro título' })).toBeTruthy();
+    expect(stay().textContent).toBe('Seguir editando');
+    expect(screen.getByText(/en el plan/)).toBeTruthy();
+  });
+
+  it('un valor undefined equivale a no pasarlo', () => {
+    render(
+      <UnsavedChangesDialog
+        onStay={() => {}}
+        onLeave={() => {}}
+        title={undefined}
+        stayLabel={undefined}
+      />,
+    );
+    expect(screen.getByRole('alertdialog', { name: 'Hay cambios sin guardar' })).toBeTruthy();
+    expect(stay().textContent).toBe('Seguir editando');
+  });
+
+  it('el título y la descripción personalizados quedan asociados al diálogo', () => {
+    render(
+      <UnsavedChangesDialog onStay={() => {}} onLeave={() => {}} {...trainingChangeDayTexts} />,
+    );
+    const panel = dialog();
+    const description = document.getElementById(panel.getAttribute('aria-describedby') ?? '');
+    expect(description?.textContent).toBe(trainingChangeDayTexts.description);
+  });
+
+  it.each([
+    ['plan', planEditorTexts, 'Seguir editando', 'Salir sin guardar'],
+    ['cambio de día', trainingChangeDayTexts, 'Seguir en este día', 'Cambiar de día sin guardar'],
+    ['salir de Entrenar', trainingLeaveTexts, 'Seguir entrenando', 'Salir sin guardar'],
+  ])(
+    '%s: confirmar, cancelar, foco y Escape siguen funcionando',
+    (_name, texts, stayText, leaveText) => {
+      const [onStay, onLeave] = [vi.fn(), vi.fn()];
+      const { unmount } = render(<Page open onStay={onStay} onLeave={onLeave} {...texts} />);
+      // El foco entra en la opción segura, cualquiera que sea su texto.
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: stayText }));
+      fireEvent.click(screen.getByRole('button', { name: stayText }));
+      expect(onStay).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(onStay).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole('button', { name: leaveText }));
+      expect(onLeave).toHaveBeenCalledTimes(1);
+      unmount();
+    },
+  );
+
+  it('con textos personalizados sigue bloqueando el fondo con inert y lo restaura', () => {
+    const { container, rerender } = render(<Page />);
+    rerender(<Page open {...trainingLeaveTexts} />);
+    expect(container.hasAttribute('inert')).toBe(true);
+    rerender(<Page />);
+    expect(container.hasAttribute('inert')).toBe(false);
   });
 });

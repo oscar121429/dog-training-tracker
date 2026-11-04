@@ -18,7 +18,7 @@ canino (mascotas, ejercicios y registros diarios de progreso).
 | 2    | Perfil y gestión de mascotas      | En curso (CRUD implementado y migrado)           |
 | 3    | Catálogo de ejercicios            | Implementada                                     |
 | 4    | Registros de entrenamiento        | Implementada (turnos: ver «4+»)                  |
-| 4+   | Planificación diaria por turnos   | Backend y editor del plan; falta «Entrenar»      |
+| 4+   | Planificación diaria por turnos   | Implementada (falta verificar en navegador real) |
 | 5    | Panel de progreso                 | No iniciada; hay decisiones pendientes           |
 | 6    | Preparación para producción       | No iniciada                                      |
 
@@ -363,14 +363,14 @@ se pueda puntuar cada ejercicio de forma independiente en cada turno.
 8. **Registros sin turno**: los anteriores a los turnos y los creados con «Registrar sesión» tienen
    `shift = NULL` («Sin turno»); no se les asigna ningún turno y mantienen sus reglas de edición.
 9. **Interfaz**: el Historial tiene filtro por turno y etiqueta de turno en cada registro, y el menú
-   tendrá una entrada «Entrenar» (pendiente).
+   tiene una entrada «Entrenar» (también hay un acceso desde la ficha de cada mascota).
 10. **Errores**: HTTP 409 con `SHIFT_DISABLED`, `EXERCISE_NOT_IN_PLAN` y `PLAN_LIMIT_REACHED`. No se añade
     el evento de seguridad `plan_limit_reached`.
 
 **Avance** (detalle técnico en `docs/architecture.md`, «Planificación diaria por turnos»)
 
-Estado: **backend completo y probado; editor del plan implementado (probado con tests unitarios, sin
-verificar en un navegador ni contra `dogapp_dev`); pantalla «Entrenar» pendiente.**
+Estado: **backend completo y probado; editor del plan y pantalla «Entrenar» implementados (probados con
+tests unitarios, sin verificar en un navegador real; migraciones aplicadas en `dogapp_dev`).**
 
 Hecho:
 
@@ -380,7 +380,9 @@ Hecho:
 - [x] Migración `add-training-shifts` (tablas de turnos y plan, y columnas `exercise_id` y `shift` en
       `training_logs`) y migración `unify-plan-across-shifts` (plan común: sin columna `shift` en
       `pet_plan_items`, un ejercicio una vez por mascota y máximo de 30 reforzado en la base de datos),
-      con tests estáticos y de integración. **Aplicadas en `dogapp_test`; no aplicadas en `dogapp_dev`.**
+      con tests estáticos y de integración. **Aplicadas en `dogapp_test` y, el 4 de noviembre de 2026, en
+      `dogapp_dev`** (con copia de seguridad previa y ensayo en `dogapp_test`; los registros existentes
+      quedaron con `shift = NULL`).
       La unificación pierde en qué turnos estaba cada ejercicio y el orden por turno; no toca el historial.
 - [x] Adaptación de los registros existentes (`training_logs`): las respuestas incluyen `shift`,
       `exercise_id` se deriva del nivel en el SQL, `GET /api/training-logs` admite el filtro `shift` y la
@@ -397,8 +399,8 @@ Hecho:
       de otros turnos, y conserva las reglas de fechas (hoy a hace 30 días) y de concurrencia.
 - [x] Cliente: servicios `services/plan.ts` y `services/day.ts`, componentes `ScoreInput` y `ShiftBadge`,
       filtro y etiqueta de turno en Historial y edición de registros con turno con los campos
-      inmutables bloqueados. `services/plan.ts` lo usa ya el editor del plan; `services/day.ts` sigue sin
-      pantalla que lo use («Entrenar»).
+      inmutables bloqueados. `services/plan.ts` lo usa el editor del plan y `services/day.ts`, la pantalla
+      «Entrenar».
 - [x] **Editor del plan** (`/app/mascotas/:petId/plan`, con «Editar plan» en la ficha de la mascota):
       lista común de hasta 30 ejercicios con «Subir», «Bajar» y «Quitar» (sin arrastrar y soltar), añadir
       desde el catálogo (con búsqueda y filtros), contador «N / 30», interruptor independiente de cada
@@ -411,27 +413,57 @@ Hecho:
       cerrar sesión pregunta antes de tocar la sesión. Un único aviso modal («Seguir editando» / «Salir sin
       guardar»), con fondo `inert`, foco atrapado y devuelto al cerrar, que se cierra solo si los cambios
       desaparecen. Ver `docs/architecture.md`.
+- [x] **Pantalla «Entrenar»** (`/app/entrenar`, `/app/entrenar/:petId` y `/app/entrenar/:petId/:fecha`),
+      con entrada «Entrenar» en el menú y botón «Entrenar» en la ficha de la mascota:
+  - Selector de mascota inicial (`/app/entrenar`) y desplegable de mascota dentro de la pantalla.
+  - Navegación por fechas de hoy a 30 días atrás (en `Europe/Madrid`); una fecha futura, anterior o
+    inválida redirige a hoy.
+  - Cuatro pestañas (Casa, Mañana, Tarde y Noche); la inicial es la del turno actual si es hoy
+    (mañana 06:00–12:00, tarde 12:00–20:00, noche 20:00–06:00; Casa siempre se elige a mano y es la
+    de partida en días anteriores).
+  - Una tarjeta por ejercicio, con nivel, puntuación de 0 a 4 y observaciones, que se guarda por
+    separado; el nivel inicial es el del registro, si no el sugerido, si no hay que elegirlo.
+  - Turnos desactivados y ejercicios retirados del plan, en solo lectura; registros sin turno en una
+    sección aparte.
+  - «Quitar puntuación» con confirmación (solo en turnos activos), seguido de una recarga del día para
+    recuperar el nivel sugerido.
+  - Protección de cambios sin guardar (cambio de fecha o de mascota, enlaces, Atrás/Adelante, cierre de
+    sesión y guardados en curso) y una única región de anuncios para lectores de pantalla.
 - [x] Pruebas: unitarias e integración de plan, vista diaria, puntuación y migración. **Última validación
-      de integración reportada (3 de noviembre de 2026): 408 tests de integración correctos.** Con el
-      editor del plan, `npm test` dio ese mismo día **1819 tests unitarios correctos** (86 archivos; 562
-      tests en 30 archivos del cliente). Son cifras puntuales de esas ejecuciones, no una garantía
-      actual. `test:int` no se ha vuelto a ejecutar con los cambios del editor (no tocan el servidor).
+      de integración reportada (3 de noviembre de 2026): 408 tests de integración correctos.** Con
+      «Entrenar», `npm test` dio el 4 de noviembre de 2026 **2238 tests unitarios correctos** (96 archivos:
+      49 del servidor, 7 de `shared` y 40 del cliente, con 981 tests) y `npm run build` terminó bien. Son
+      cifras puntuales de esas ejecuciones, no una garantía actual. `test:int` no se ha vuelto a ejecutar
+      con los cambios del cliente (no tocan el servidor).
+
+Bloques de la interfaz «Entrenar» (E1–E8 son los bloques de trabajo de esta interfaz, no fases del
+roadmap):
+
+| Bloque | Contenido                                                                    | Estado                |
+| ------ | ---------------------------------------------------------------------------- | --------------------- |
+| E1     | Helpers de fechas (Madrid) y de borradores, con tests                        | Completado            |
+| E2     | Tarjetas de ejercicio: editable y de solo lectura                            | Completado            |
+| E3     | Pestañas accesibles de los cuatro turnos                                     | Completado            |
+| E4     | Navegador de fechas y textos personalizables del aviso de cambios            | Completado            |
+| E5     | Pantalla `TrainingDayPage`: carga (a), guardado y protección (b), quitar (c) | Completado            |
+| E6     | Rutas, selector de mascota, menú y acceso desde la ficha                     | Completado            |
+| E7     | Documentación y validaciones finales                                         | En curso (esta tarea) |
+| E8     | Verificación manual en navegador real (`dogapp_dev` ya migrada)              | Pendiente             |
 
 Pendiente (no implementado):
 
-- [ ] Interfaz: pantalla **«Entrenar»** (entrada en el menú y en la ficha de mascota). El editor del plan
-      ya existe.
-- [ ] Probar el editor del plan en un navegador real (foco, lectores de pantalla, Atrás/Adelante y aviso
-      de `beforeunload`), una vez aplicadas las migraciones en `dogapp_dev`: hoy solo hay tests unitarios
-      con servicios simulados.
-- [ ] El bundle del cliente supera los 500 kB de los que avisa Vite tras pasar a un router de datos (no
-      se ha medido si antes también lo hacía).
+- [ ] **E8 — verificación manual** en un navegador real de «Entrenar» y del editor del plan (foco, lectores
+      de pantalla, Atrás/Adelante, aviso de `beforeunload` y aspecto en móvil) contra `dogapp_dev`, que
+      ya tiene las migraciones aplicadas: hoy solo hay tests unitarios con servicios simulados.
+- [ ] `DELETE /api/training-logs/:id` no comprueba que el turno esté activo ni que la fecha esté en el
+      intervalo de 30 días: esas reglas las aplica solo la interfaz de «Entrenar». Endurecerlo exigiría
+      un cambio de backend (sin decidir).
+- [ ] El cliente no distingue 401 de 403 (`apiCall` los agrupa), así que «Entrenar» muestra el mismo mensaje
+      neutral para ambos.
+- [ ] El bundle del cliente supera los 500 kB de los que avisa Vite (558 kB, 158 kB comprimido, en el
+      `build` del 4 de noviembre de 2026); no se ha medido si antes también lo hacía.
 - [ ] Textos de borrado: el de una mascota debe mencionar también su plan, y el de un ejercicio que sale de
       los planes.
-- [ ] Aplicar `add-training-shifts` y `unify-plan-across-shifts` en `dogapp_dev` (con autorización expresa,
-      confirmando la base de destino y cuando el código esté listo). Hasta entonces, la API de registros,
-      el historial y el plan fallan contra `dogapp_dev`, porque el código ya consulta `exercise_id` y
-      `shift` y usa el plan unificado.
 - [ ] **[PROPUESTA]** Filtrar solo los registros «Sin turno» (hoy solo se ven al listar sin filtro de
       turno). No es un requisito acordado ni una funcionalidad comprometida.
 
