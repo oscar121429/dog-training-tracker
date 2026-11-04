@@ -460,7 +460,8 @@ también se ejecutan con este comando). De integración
 (`trainingLogs.int.test.ts`: aislamiento, FK, cascadas, paginación, `EXERCISE_IN_USE`, registros con y
 sin turno): se ejecutan contra `dogapp_test` con `npm run test:int`. Ten en cuenta que `test:int` aplica
 las migraciones pendientes y vacía las tablas de `dogapp_test` (ver `README.md`); nunca se ejecuta contra
-`dogapp_dev`. Las pruebas de la planificación diaria se describen en «Planificación diaria por turnos».
+`dogapp_dev` y exige una base desechable marcada (ver «Protección de la base de pruebas»). Las pruebas de la
+planificación diaria se describen en «Planificación diaria por turnos».
 
 ## Planificación diaria por turnos
 
@@ -475,6 +476,9 @@ del plan** (ver «Editor del plan (cliente)», que usa `services/plan.ts`) y la 
 copia de seguridad y un ensayo con sus datos en `dogapp_test`). Los registros anteriores a los turnos
 conservan sus datos con `shift = NULL`. Con planes o puntuaciones por turno ya creados, el `down` de
 `add-training-shifts` se niega a revertir; la vía de retorno es una copia de seguridad.
+`dogapp_test` se recreó el 4 de noviembre de 2026: se vació su esquema `public` y se reaplicaron desde cero
+las 8 migraciones, de modo que ya no contiene la copia de los datos de desarrollo que tuvo antes; está
+marcada como base desechable (ver «Protección de la base de pruebas»).
 
 ### Modelo del plan
 
@@ -760,9 +764,11 @@ la ficha de la mascota. No hay mascota activa persistente: la mascota y la fecha
 Limitaciones: los controles de una tarjeta se bloquean mientras se guarda o se quita (comportamiento de
 `ExerciseScoreCard`); el estado resiste cambios posteriores al envío, pero la interfaz no los permite.
 Está probado con tests en jsdom y, además, verificado a mano en un navegador real (ver «Verificación manual
-(E8)»); esa verificación manual del 4 de noviembre de 2026 es **anterior** al `DELETE` específico de
-«Quitar puntuación», que solo tiene tests unitarios (ver «Pendiente»). No consta verificación con lectores
-de pantalla.
+(E8)»). La verificación manual de E8 del 4 de noviembre de 2026 es **anterior** al `DELETE` específico de
+«Quitar puntuación»; después, la persona responsable del proyecto **realizó y confirmó** la comprobación
+manual de «Quitar puntuación» con ese endpoint y de «Recargar el día». El endpoint tiene además tests
+unitarios y de integración contra PostgreSQL real (ver «Pruebas»). No consta verificación con lectores de
+pantalla.
 
 **Limitación: reloj del navegador y del servidor.** El cliente decide qué fechas son editables con la hora
 del navegador (en `Europe/Madrid`), mientras que el servidor valida con la suya. Si ambos relojes difieren
@@ -787,12 +793,42 @@ que siempre se repite en el servidor.
   mismos ejercicios y el mismo orden, la conservación del plan al desactivar un turno, la puntuación
   rechazada en un turno desactivado o con un ejercicio fuera del plan, puntuaciones independientes por
   turno, registros históricos y ejercicios retirados, idempotencia, intervalo de fechas y concurrencia con
-  los cambios de plan.
-- **Última validación reportada (4 de noviembre de 2026): 2238 tests unitarios correctos** (`npm test`, 96
-  archivos: 49 del servidor, 7 de `shared` y 40 del cliente) y `npm run build` correcto. Los **408 de
-  integración** son de la validación del 3 de noviembre y no se han vuelto a ejecutar desde los cambios
-  del cliente (no tocan el servidor). Son cifras puntuales de esas ejecuciones, no una garantía actual:
-  pueden cambiar con cualquier modificación posterior.
+  los cambios de plan. Cubren también el borrado de puntuaciones: `planRepository.deleteScore`
+  (`planRepository.int.test.ts`, bloque `deleteScore`, 15 tests) y su ruta `DELETE …/shifts/:shift/exercises/:exerciseId`
+  (`dayScore.int.test.ts`, bloque «quitar una puntuación», 17 tests): borrado de la celda propia, otros
+  turnos, registros sin turno, otra fecha u otro ejercicio intactos, `SHIFT_DISABLED`,
+  `EXERCISE_NOT_IN_PLAN`, 404 de puntuación inexistente, aislamiento entre personas, protecciones y fechas, y
+  que el borrado libre del Historial (`DELETE /api/training-logs/:id`) sigue eliminando cualquier registro
+  propio con independencia de su fecha, turno y plan.
+- **Última validación reportada (4 de noviembre de 2026): 2328 tests unitarios correctos** (`npm test`, 98
+  archivos) y `npm run build` correcto. Los 408 tests de integración de la validación del 3 de noviembre ya
+  no son una referencia actual (ver la validación siguiente). Son cifras puntuales de esas ejecuciones, no
+  una garantía actual: pueden cambiar con cualquier modificación posterior.
+- **Validación de integración (4 de noviembre de 2026), contra PostgreSQL real (`dogapp_test`, recreada y
+  marcada como desechable):** los **19 archivos** de integración se ejecutaron **individualmente**, siempre
+  con `--project integration`: **440 tests superados y 0 fallidos**. **No se ha ejecutado una pasada completa
+  de `npm run test:int`**, así que los 440 no proceden de una única ejecución.
+
+  | Grupo                                                                                                                                                                                      | Archivos | Tests superados |
+  | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------: | --------------: |
+  | Primer grupo: `transaction`, `userRepository`, `sessionRepository`, `verificationTokenRepository`, `authService` y rutas `auth`, `authSession`, `verification`, `devMailbox` y `exercises` |       10 |             197 |
+  | `verificationService`                                                                                                                                                                      |        1 |              23 |
+  | `pets`                                                                                                                                                                                     |        1 |              22 |
+  | `trainingLogs`                                                                                                                                                                             |        1 |              35 |
+  | `testDatabase`                                                                                                                                                                             |        1 |               2 |
+  | `usersSessionsSchema`                                                                                                                                                                      |        1 |              22 |
+  | `emailVerificationMigration`                                                                                                                                                               |        1 |               9 |
+  | `unifyPlanMigration`                                                                                                                                                                       |        1 |              27 |
+  | **Total de los 17 archivos**                                                                                                                                                               |   **17** |         **337** |
+  | `deleteScore` (`planRepository.int` y `dayScore.int`, 32 nuevos)                                                                                                                           |        2 |             103 |
+  | **Total**                                                                                                                                                                                  |   **19** |         **440** |
+
+  Tras esas ejecuciones, `dogapp_test` conserva la marca `dogapp-disposable-test-db`, las 8 migraciones
+  aplicadas y en orden, las tablas de aplicación vacías y ninguna restricción temporal, tabla auxiliar ni
+  conexión abierta. `dogapp_dev` no se modificó. Los tests de migración (`usersSessionsSchema`,
+  `emailVerificationMigration`, `unifyPlanMigration`) revirtieron y reaplicaron migraciones en esa base sin
+  incidencias.
+
 - **«Entrenar»** (cliente): `trainingDate`, `trainingDayEdit` y `trainingDaySave` (lógica pura, incluidos
   los cambios de hora de Madrid), cada componente de `components/training/`, `TrainingDayPage` (carga,
   fechas, guardado, errores, borrado, foco, protección y anuncios, con servicios simulados y un reloj
@@ -812,6 +848,33 @@ recarga) y **no consta verificación con lectores de pantalla** (NVDA, Narrador)
 jsdom descritos arriba (`inert`, orden de tabulación) solo se contrastaron de forma general en esa
 comprobación manual.
 
+### Protección de la base de pruebas
+
+Los tests de integración vacían tablas y revierten migraciones, así que solo pueden ejecutarse contra una
+base desechable. Medidas implementadas (`server/vitest.config.ts` y `server/src/testing/`):
+
+- **Puerta explícita:** el proyecto `integration` de Vitest solo se registra si se pide por su nombre exacto
+  (`--project integration`, que ya usa `npm run test:int`). `vitest run` a secas, con otro proyecto o con un
+  patrón ejecuta solo las pruebas unitarias. Esto vale cuando Vitest se ejecuta desde `server/` (o con los
+  scripts de npm, que ya fijan ese contexto), donde está `server/vitest.config.ts`: desde la raíz u otro
+  directorio puede usarse otra configuración (o ninguna), así que no es equivalente. Las guardas de
+  PostgreSQL son una segunda protección y no sustituyen la ejecución correcta de los comandos documentados.
+- **Guardas** (`assertSafeTestDatabaseUrl` y `assertConnectedToTestDatabase`, que pasan por
+  `openTestPool`, `migrateTestDatabase` y `resetTestDatabase`): la URL debe acabar en `_test` y no coincidir con
+  `DATABASE_URL`, y la base **realmente conectada** debe llamarse `*_test` y llevar como comentario
+  (`COMMENT ON DATABASE`) exactamente la marca `dogapp-disposable-test-db`, leída de la propia base con
+  `shobj_description` (el comentario de una base es un objeto compartido: `obj_description` devolvería siempre
+  `NULL`). Una base `*_test` sin marca, por ejemplo con una copia de datos reales, se rechaza antes de migrar,
+  revertir o vaciar nada.
+- **Validación:** tests unitarios con cliente simulado (marca ausente, vacía o con otras mayúsculas, espacios o
+  texto extra; sin `TRUNCATE` si falla). Contra PostgreSQL real, el 4 de noviembre de 2026:
+  `npm run migrate:up:test` fue rechazado por la guarda antes de migrar mientras la base no tenía marca; tras
+  marcarla, la función real de la guarda la aceptó y se aplicaron las 8 migraciones. La primera versión de la guarda usaba
+  `obj_description` y rechazaba también las bases marcadas; se detectó en esa validación y se corrigió.
+- **Límites:** la marca la pone una persona; no impide que alguien marque a propósito una base con datos
+  reales. Las dos bases están en el mismo servidor (`localhost:5432`) y no se ha configurado un rol de pruebas
+  aislado, sin acceso a `dogapp_dev` (medida pendiente de decisión). `migrate:up` y `migrate:down` (sin `:test`) apuntan a `dogapp_dev` y no usan estas guardas.
+
 ### Pendiente (no implementado)
 
 - Verificar «Entrenar» y el editor del plan con lectores de pantalla (NVDA, Narrador) y con zoom.
@@ -821,11 +884,8 @@ comprobación manual.
 - El bundle del cliente supera los 500 kB de los que avisa Vite (558 kB el 4 de noviembre de 2026).
 - Ajustar los textos de borrado de mascota (también se elimina su plan) y de ejercicio (sale de los
   planes); hoy no los mencionan.
-- Tests de integración (contra PostgreSQL de pruebas) de `planRepository.deleteScore` y de la ruta
-  `DELETE …/shifts/:shift/exercises/:exerciseId`: **no están escritos ni se han ejecutado**; hoy solo hay
-  tests unitarios (base simulada y rutas con repositorio simulado).
-- Verificar a mano en un navegador real «Quitar puntuación» con el `DELETE` específico: no consta que se
-  haya hecho.
+- Ejecutar una pasada completa de `npm run test:int` (los 19 archivos en una sola ejecución) contra la base
+  `dogapp_test`: no consta que se haya hecho; los 19 archivos se ejecutaron por separado.
 - `apiCall` agrupa 401 y 403 como «sin sesión»; «Entrenar» muestra un mensaje neutral para ambos.
 - **[PROPUESTA]** Filtrar solo los registros «Sin turno» (hoy solo se ven al listar sin filtro de turno).
   No es un requisito acordado.

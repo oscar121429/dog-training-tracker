@@ -410,8 +410,14 @@ Hecho:
       fechas (hoy a hace 30 días), mascota (404), ejercicio (404), turno activo (409 `SHIFT_DISABLED`),
       ejercicio en el plan (409 `EXERCISE_NOT_IN_PLAN`) y existencia de la puntuación (404). Solo borra la
       puntuación de ese turno, fecha y ejercicio. «Entrenar» lo usa (`removeScore` en `services/day.ts`); el
-      Historial conserva el borrado libre `DELETE /api/training-logs/:id`. Con tests unitarios; ver los
-      pendientes de integración y de verificación manual más abajo.
+      Historial conserva el borrado libre `DELETE /api/training-logs/:id`. Con tests unitarios y de
+      integración contra PostgreSQL real (32 tests nuevos; ver «Pruebas» más abajo), y comprobado a mano en un
+      navegador real junto con «Recargar el día».
+- [x] **Protección del entorno de pruebas de integración** (implementada y validada): el proyecto
+      `integration` de Vitest solo se registra con `--project integration`, y las guardas exigen una base
+      `*_test` que lleve el comentario `dogapp-disposable-test-db` (leído de la propia base) antes de migrar,
+      revertir o vaciar nada. `dogapp_test` se recreó y se marcó el 4 de noviembre de 2026. Detalle en
+      `docs/architecture.md`, «Protección de la base de pruebas».
 - [x] Cliente: servicios `services/plan.ts` y `services/day.ts`, componentes `ScoreInput` y `ShiftBadge`,
       filtro y etiqueta de turno en Historial y edición de registros con turno con los campos
       inmutables bloqueados. `services/plan.ts` lo usa el editor del plan y `services/day.ts`, la pantalla
@@ -444,12 +450,17 @@ Hecho:
     «Entrenar», seguido de una recarga del día para recuperar el nivel sugerido.
   - Protección de cambios sin guardar (cambio de fecha o de mascota, enlaces, Atrás/Adelante, cierre de
     sesión y guardados en curso) y una única región de anuncios para lectores de pantalla.
-- [x] Pruebas: unitarias e integración de plan, vista diaria, puntuación y migración. **Última validación
-      de integración reportada (3 de noviembre de 2026): 408 tests de integración correctos.** Con
-      «Entrenar», `npm test` dio el 4 de noviembre de 2026 **2238 tests unitarios correctos** (96 archivos:
-      49 del servidor, 7 de `shared` y 40 del cliente, con 981 tests) y `npm run build` terminó bien. Son
-      cifras puntuales de esas ejecuciones, no una garantía actual. `test:int` no se ha vuelto a ejecutar
-      con los cambios del cliente (no tocan el servidor).
+- [x] Pruebas: unitarias e integración de plan, vista diaria, puntuación y migración. `npm test` dio el
+      4 de noviembre de 2026 **2328 tests unitarios correctos** (98 archivos) y `npm run build` terminó bien.
+      **Integración (4 de noviembre de 2026), contra PostgreSQL real (`dogapp_test`, recreada y marcada como
+      desechable):** los **19 archivos** de integración se ejecutaron **individualmente** con
+      `--project integration`: **440 tests superados y 0 fallidos** (17 archivos y 337 tests, más los dos
+      archivos de `deleteScore`, con 103, que incluyen los 32 nuevos de `deleteScore` y de su ruta). **No se
+      ha ejecutado una pasada completa de `npm run test:int`**, por lo que los 440 no son el resultado de una
+      única ejecución. Tras ellas, `dogapp_test` quedó con la marca intacta, las 8 migraciones aplicadas y
+      en orden, las tablas de aplicación vacías y sin restricciones temporales, tablas auxiliares ni
+      conexiones abiertas; `dogapp_dev` no se modificó. Los 408 tests de la validación del 3 de noviembre ya
+      no son una referencia actual. Son cifras puntuales de esas ejecuciones, no una garantía actual.
 
 Bloques de la interfaz «Entrenar» (E1–E8 son los bloques de trabajo de esta interfaz, no fases del
 roadmap):
@@ -486,11 +497,10 @@ Pendiente (mejoras y decisiones, no implementado):
 
 - [ ] **Verificación con lectores de pantalla** (NVDA, Narrador) y con zoom: sin constancia de que se haya
       realizado.
-- [ ] **Tests de integración** (PostgreSQL de pruebas) de `planRepository.deleteScore` y de la ruta
-      `DELETE …/shifts/:shift/exercises/:exerciseId`: no están escritos ni se han ejecutado; solo hay tests
-      unitarios.
-- [ ] **Verificación manual** en un navegador real de «Quitar puntuación» con el `DELETE` específico: la
-      verificación E8 del 4 de noviembre de 2026 es anterior a este cambio y no consta que se haya repetido.
+- [ ] **Pasada completa de `npm run test:int`** (los 19 archivos en una sola ejecución): no consta que se
+      haya hecho; los 19 archivos se ejecutaron individualmente contra la base `dogapp_test` recreada.
+- [ ] **Aislamiento por roles en PostgreSQL** (decisión pendiente): un rol de pruebas sin acceso a
+      `dogapp_dev`. Hoy las dos bases están en el mismo servidor y solo las separan el nombre y la marca.
 - [ ] El cliente no distingue 401 de 403 (`apiCall` los agrupa), así que «Entrenar» muestra el mismo mensaje
       neutral para ambos.
 - [ ] El bundle del cliente supera los 500 kB de los que avisa Vite (558 kB, 158 kB comprimido, en el
@@ -564,4 +574,8 @@ limitado a la planificación diaria). Se revisarán más adelante:
 Vitest y Supertest en `server/`. Las pruebas se ejecutan sin base de datos real ni `.env`
 (inyección de `checkDatabase`) con `npm test`. Los tests de integración (`*.int.test.ts`, `npm run
 test:int`) usan la base `dogapp_test`, con guardas que exigen un nombre acabado en `_test`, distinto de
-`DATABASE_URL`; las migraciones de prueba se aplican con `npm run migrate:up:test`.
+`DATABASE_URL`, y la marca `dogapp-disposable-test-db` en el comentario de la base; el proyecto de integración
+solo se ejecuta con `--project integration`. Eso exige lanzar Vitest desde `server/` (donde está
+`server/vitest.config.ts`) o mediante los scripts de npm, que ya fijan ese contexto: ejecutarlo desde la
+raíz u otro directorio puede usar otra configuración y no es equivalente. Las migraciones de prueba se
+aplican con `npm run migrate:up:test`.

@@ -72,19 +72,50 @@ Comprobación: abre <http://localhost:5173> o `curl http://localhost:3000/api/he
 ## Pruebas
 
 ```powershell
-npm test                       # una pasada (desde la raíz)
-npm run test:watch -w server   # modo watch
+npm test                       # una pasada (desde la raíz): solo pruebas unitarias
+npm run test:watch -w server   # modo watch: solo pruebas unitarias
 ```
+
+Vitest tiene dos proyectos, `unit` (sin base de datos) e `integration` (escribe en PostgreSQL). Comandos
+seguros, siempre con `--project` (desde `server/` si usas `npx`):
+
+```powershell
+# Unitarias (no tocan ninguna base de datos)
+npm test
+npx vitest run --project unit
+npx vitest run --project unit ruta/del/archivo.test.ts
+
+# Integración: SOLO contra la base de pruebas preparada (ver «Pruebas de integración»)
+npm run test:int
+npx vitest run --project integration src/routes/dayScore.int.test.ts
+```
+
+> **No ejecutes `vitest run` (ni `npx vitest`) sin `--project`.** Sin proyecto, o con un patrón
+> (`--project "int*"`), Vitest solo ejecuta las pruebas unitarias; el proyecto `integration` únicamente se
+> registra si se pide por su nombre exacto (`--project integration`, que ya usa `npm run test:int`). Pasar un
+> archivo `*.int.test.ts` por ruta sin ese proyecto no ejecuta nada. Aun así, ejecuta siempre las pruebas
+> con `--project` para que quede claro qué se lanza.
+
+> **Ejecuta Vitest siempre desde `server/`** (o con los scripts de npm, que ya lo hacen). Esa carpeta
+> contiene `server/vitest.config.ts`, y es esa configuración la que aplica la selección explícita de
+> proyectos y la exclusión de las pruebas de integración sin autorización. Ejecutar Vitest desde la raíz del
+> repositorio o desde otro directorio puede usar otra configuración (o ninguna) y **no es equivalente**: las
+> afirmaciones de esta sección solo valen para los comandos documentados, lanzados desde `server/`. Las
+> guardas de PostgreSQL (nombre `*_test`, marca de la base y comprobación contra `DATABASE_URL`) son una
+> segunda protección, pero no sustituyen la ejecución correcta de los comandos documentados.
 
 Vitest + Supertest en `server/` (el mismo comando ejecuta también los tests del cliente). Las pruebas no
 necesitan `.env` ni PostgreSQL: usan `createApp({ checkDatabase })` con una comprobación simulada y no
 abren puertos.
 
-Última validación reportada (4 de noviembre de 2026): **2238 tests unitarios correctos** (`npm test`, 96
-archivos: 49 del servidor, 7 de `shared` y 40 del cliente) y `npm run build` correcto. Los **408 tests de
-integración** son de una validación anterior (3 de noviembre de 2026) y **no se han vuelto a ejecutar**
-desde los cambios del cliente (no tocan el servidor). Son cifras puntuales de esas ejecuciones, no una
-garantía actual: cambian con el código.
+Última validación reportada (4 de noviembre de 2026): **2328 tests unitarios correctos** (`npm test`, 98
+archivos) y `npm run build` correcto. De integración, los **19 archivos** se ejecutaron **individualmente**
+con `--project integration` contra PostgreSQL real (`dogapp_test`, recreada y marcada), con **440 tests
+superados y 0 fallidos**: los otros 17 archivos suman 337 y los dos archivos de
+`deleteScore` (`planRepository.int.test.ts` y `dayScore.int.test.ts`), 103. **No se ha ejecutado una pasada
+completa de `npm run test:int`**, así que los 440 no son el resultado de una única ejecución. Los 408 tests
+de una validación anterior (3 de noviembre de 2026) ya no son una referencia actual. Son cifras puntuales de
+esas ejecuciones, no una garantía actual: cambian con el código.
 
 ### Verificación manual (E8)
 
@@ -102,22 +133,40 @@ barra superior se trunca en vista móvil (ver `docs/roadmap.md`).
 
 ### Pruebas de integración (con PostgreSQL)
 
-> **Advertencia (4 de noviembre de 2026): no ejecutes `npm run test:int` por ahora.** `dogapp_test` contiene
-> actualmente una copia de los datos de desarrollo (se usó para ensayar la migración de `dogapp_dev`) y
-> `npm run test:int` **vacía sus tablas**. No se deben ejecutar los tests de integración hasta que la base de
-> pruebas se haya preparado de nuevo. La copia de seguridad de `dogapp_dev` está fuera del repositorio.
+> **Estado (4 de noviembre de 2026):** `dogapp_test` se recreó vacía, con las 8 migraciones aplicadas, y está
+> marcada como desechable. Ya no contiene la copia de los datos de desarrollo que se usó para ensayar la
+> migración de `dogapp_dev`. `npm run test:int` es seguro de ejecutar **solo** mientras `TEST_DATABASE_URL`
+> apunte a esa base marcada, porque **vacía todas sus tablas**. Los 19 archivos de integración se han
+> ejecutado individualmente contra ella (440 tests superados, 0 fallidos); no consta una pasada completa de
+> `npm run test:int`. Tras esas ejecuciones la base quedó con las 8 migraciones aplicadas y en orden, la marca
+> intacta, las tablas de aplicación vacías y sin restricciones temporales, tablas auxiliares ni conexiones
+> abiertas. `dogapp_dev` no se modificó. No marques como desechable ninguna base con datos que quieras conservar. La copia de seguridad de
+> `dogapp_dev` está fuera del repositorio.
 
-Usan una base **independiente** cuyo nombre debe terminar en `_test`. Crea la base una vez con un
-superusuario de PostgreSQL (el rol de la aplicación no tiene `CREATEDB`):
+Usan una base **independiente y desechable** cuyo nombre debe terminar en `_test` y que debe llevar una
+**marca** en su propio comentario. Si necesitas crearla de nuevo, hazlo una vez con un superusuario de
+PostgreSQL (el rol de la aplicación no tiene `CREATEDB`) y márcala. Solo hay que marcar una base creada para
+ser desechable: **nunca** una que contenga datos que quieras conservar ni una copia de `dogapp_dev`.
 
 ```sql
 CREATE DATABASE dogapp_test OWNER dogapp;
+COMMENT ON DATABASE dogapp_test IS 'dogapp-disposable-test-db';
 ```
 
 Después crea `.env.test` en la raíz (ignorado por Git) con
-`TEST_DATABASE_URL=postgresql://USUARIO:CONTRASEÑA@localhost:5432/dogapp_test` y ejecuta
-`npm run test:int`. Las guardas rechazan cualquier base que no acabe en `_test` o que coincida con
-`DATABASE_URL`. `npm run migrate:up:test` aplica las migraciones solo en esa base.
+`TEST_DATABASE_URL=postgresql://USUARIO:CONTRASEÑA@localhost:5432/dogapp_test`, aplica el esquema con
+`npm run migrate:up:test` y ejecuta `npm run test:int`. Con la `dogapp_test` actual, que ya está migrada y
+marcada, basta con `npm run test:int`.
+
+Los tests unitarios se ejecutan con `npm test` y nunca usan base de datos. Vitest solo registra el proyecto
+de integración cuando se pide explícitamente `--project integration` (lo hace `npm run test:int`).
+
+Las guardas, que se comprueban **contra la propia base de datos conectada** antes de migrar, revertir o
+vaciar nada, exigen: que la URL acabe en `_test` y no coincida con `DATABASE_URL`, que `current_database()`
+acabe en `_test` y que el comentario de la base sea exactamente `dogapp-disposable-test-db`. Una base
+`*_test` sin esa marca (por ejemplo, una que contenga una copia de datos reales) se rechaza con un error que
+explica cómo marcarla. `npm run migrate:up:test` y `migrate:down:test` pasan por las mismas guardas.
+Los comandos `migrate:up` y `migrate:down` (sin `:test`) apuntan a `dogapp_dev` y no las usan.
 
 Ten en cuenta que `npm run test:int` aplica antes las migraciones pendientes en `dogapp_test`
 (`globalSetup`) y, entre pruebas, **vacía todas sus tablas** salvo `pgmigrations` (también el catálogo
@@ -201,8 +250,9 @@ Migraciones actuales:
 
   Procedimiento para una base nueva o pendiente (solo con autorización expresa y confirmando la base de
   destino): copia de seguridad con `pg_dump` fuera del repositorio y comprobación de la copia; primero en
-  `dogapp_test` con `npm run migrate:up:test` (idealmente con datos copiados de la base real) y después
-  `npm run test:int`; revisar; y solo entonces `npm run migrate:up` con la API parada. Para volver atrás en
+  `dogapp_test` con `npm run migrate:up:test` y después `npm run test:int` (la base de pruebas es
+  desechable y no debe contener copias de datos reales; para ensayar con datos reales, usa una base aparte
+  creada y marcada a propósito); revisar; y solo entonces `npm run migrate:up` con la API parada. Para volver atrás en
   pruebas: `npm run migrate:down:test` (revierte solo la última).
 
 ## Seguridad
