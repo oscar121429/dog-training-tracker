@@ -92,15 +92,33 @@ export const assertSafeTestDatabaseUrl = (
   return testUrl;
 };
 
-// Segunda barrera: comprueba la base realmente conectada, no solo lo que dice la URL.
+// Marca que la base de datos lleva en su propio comentario (`COMMENT ON DATABASE`) y que solo se pone a
+// mano, en una base creada para ser desechable. Una base cuyo nombre acaba en _test pero que contiene una
+// copia de datos reales (o que no se ha preparado a propósito) no la tiene y las pruebas no la tocan.
+export const TEST_DATABASE_MARKER = 'dogapp-disposable-test-db';
+
+// Segunda barrera: comprueba la base realmente conectada, no solo lo que dice la URL. Exige dos cosas
+// leídas de la propia base de datos: que se llame *_test y que su comentario sea EXACTAMENTE la marca.
+// Toda operación destructiva (migrar, revertir, vaciar) pasa por aquí antes de escribir.
 export const assertConnectedToTestDatabase = async (
   client: pg.Pool | pg.PoolClient | pg.Client,
 ): Promise<void> => {
-  const result = await client.query<{ name: string }>('SELECT current_database() AS name');
+  const result = await client.query<{ name: string; marker: string | null }>(
+    `SELECT current_database() AS name,
+            (SELECT shobj_description(d.oid, 'pg_database')
+             FROM pg_database d WHERE d.datname = current_database()) AS marker`,
+  );
   const name = result.rows[0]?.name ?? '';
+  const marker = result.rows[0]?.marker ?? null;
   if (!isTestDatabaseName(name)) {
     throw new UnsafeTestDatabaseError(
       `Conectado a "${name}", que no es una base de pruebas (debe terminar en "_test")`,
+    );
+  }
+  if (marker !== TEST_DATABASE_MARKER) {
+    throw new UnsafeTestDatabaseError(
+      `La base "${name}" no está marcada como base de pruebas desechable. Si de verdad es desechable, ` +
+        `márcala con: COMMENT ON DATABASE ${name} IS '${TEST_DATABASE_MARKER}'`,
     );
   }
 };

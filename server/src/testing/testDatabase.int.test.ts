@@ -1,27 +1,22 @@
-import pg from 'pg';
+import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { readTestEnv } from './loadTestEnv.js';
-import {
-  assertConnectedToTestDatabase,
-  assertSafeTestDatabaseUrl,
-  resetTestDatabase,
-} from './testDatabase.js';
+import { openTestPool } from './openTestPool.js';
+import { assertConnectedToTestDatabase, resetTestDatabase } from './testDatabase.js';
 
 describe('base de datos de pruebas', () => {
   let pool: pg.Pool;
 
-  beforeAll(() => {
-    const { testUrl, developmentUrl } = readTestEnv();
-    pool = new pg.Pool({
-      connectionString: assertSafeTestDatabaseUrl(testUrl, { developmentUrl }),
-    });
+  // openTestPool aplica las dos guardas (URL y base realmente conectada, con su marca) ANTES de devolver
+  // el pool: ningún CREATE ni INSERT de estas pruebas se ejecuta sin haberlas pasado.
+  beforeAll(async () => {
+    pool = await openTestPool();
   });
 
   afterAll(async () => {
     await pool?.end();
   });
 
-  it('está conectada a una base cuyo nombre termina en _test', async () => {
+  it('está conectada a una base *_test marcada como desechable', async () => {
     await expect(assertConnectedToTestDatabase(pool)).resolves.toBeUndefined();
   });
 
