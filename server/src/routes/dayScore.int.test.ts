@@ -15,6 +15,7 @@ import { generateCsrfToken, generateSessionId, hashSessionId } from '../auth/ses
 import { closeTestPool, openTestPool } from '../testing/openTestPool.js';
 import { TEST_APP_ORIGIN, testAppDeps } from '../testing/testApp.js';
 import { resetTestDatabase } from '../testing/testDatabase.js';
+import { createTrainingLogRepository } from '../trainingLogs/trainingLogRepository.js';
 import { createPlanRepository, type PlanRepository } from '../trainingPlan/planRepository.js';
 
 const COOKIE = 'dogapp_sid';
@@ -114,6 +115,52 @@ describe('puntuación diaria por turno con PostgreSQL de pruebas', () => {
       .set('Content-Type', 'application/json')
       .send(JSON.stringify(body));
 
+  // Quita la puntuación de un ejercicio en un turno y fecha (DELETE específico de «Entrenar»).
+  const unscore = (
+    user: TestUser,
+    petId: string,
+    date: string,
+    shift: string,
+    exerciseId: string,
+  ) =>
+    request(app)
+      .delete(pathFor(petId, date, shift, exerciseId))
+      .set('Cookie', user.cookie)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('X-CSRF-Token', user.csrf);
+
+  // Borrado libre del Historial.
+  const deleteLog = (user: TestUser, logId: string) =>
+    request(app)
+      .delete(`/api/training-logs/${logId}`)
+      .set('Cookie', user.cookie)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('X-CSRF-Token', user.csrf);
+
+  // Registro insertado directamente, con o sin turno y de cualquier fecha; devuelve su id.
+  const insertLog = async (
+    user: TestUser,
+    petId: string,
+    exercise: { exerciseId: string; levelId: string },
+    options: { shift: TrainingShift | null; date?: string; score?: number },
+  ): Promise<string> =>
+    (
+      await pool.query<{ id: string }>(
+        `INSERT INTO training_logs
+           (user_id, pet_id, exercise_id, level_id, shift, trained_on, score)
+         VALUES ($1, $2, $3, $4, $5, $6::date, $7) RETURNING id`,
+        [
+          user.id,
+          petId,
+          exercise.exerciseId,
+          exercise.levelId,
+          options.shift,
+          options.date ?? today(),
+          options.score ?? 3,
+        ],
+      )
+    ).rows[0]?.id ?? '';
+
   const logsOf = async (petId: string) =>
     (
       await pool.query<{
@@ -137,7 +184,13 @@ describe('puntuación diaria por turno con PostgreSQL de pruebas', () => {
     const authService = await createPostgresAuthService(pool);
     repository = createPlanRepository(pool);
     app = createApp(
-      testAppDeps({ checkDatabase: async () => true, authService, planRepository: repository }),
+      testAppDeps({
+        checkDatabase: async () => true,
+        authService,
+        planRepository: repository,
+        // Real, para comprobar que el borrado libre del Historial convive con el de «Entrenar».
+        trainingLogRepository: createTrainingLogRepository(pool),
+      }),
     );
   });
 
@@ -703,6 +756,263 @@ describe('puntuación diaria por turno con PostgreSQL de pruebas', () => {
         expect(ids.size).toBeLessThanOrEqual(1);
         await resetTestDatabase(pool);
       }
+    });
+  });
+
+  // DELETE .../shifts/:shift/exercises/:exerciseId: quita la puntuación de UNA celda con las mismas
+  // reglas que el PUT. El borrado libre del Historial (DELETE /api/training-logs/:id) es otra operación.
+  describe('quitar una puntuación (DELETE específico de «Entrenar»)', () => {
+    const daysAgo = (days: number) => addDaysToCalendarDate(today(), -days);
+
+    it('elimina la puntuación propia del turno y fecha indicados con 204 sin cuerpo', async () => {
+      const { ana, pet, a } = await scenario();
+      await score(ana, pet, today(), 'manana', a.exerciseId, { levelId: a.levelId, score: 3 });
+
+      const response = await unscore(ana, pet, today(), 'manana', a.exerciseId);
+      expect(response.status).toBe(204);
+      expect(response.text).toBe('');
+      expect(await logsOf(pet)).toEqual([]);
+
+      const day = trainingDayResponseSchema.parse(
+        (await request(app).get(`/api/pets/${pet}/day?date=${today()}`).set('Cookie', ana.cookie))
+          .body,
+      ).day;
+      // Sin registro no hay puntuación: nunca un cero implícito.
+      expect(day.shifts.find((s) => s.shift === 'manana')?.entries[0]?.log).toBeNull();
+    });
+
+    it('no elimina las puntuaciones de otros turnos', async () => {
+      const { ana, pet, a } = await scenario();
+      for (const [index, shift] of SHIFT_LIST.entries()) {
+        await score(ana, pet, today(), shift, a.exerciseId, { levelId: a.levelId, score: index });
+      }
+      const before = await logsOf(pet);
+
+      expect((await unscore(ana, pet, today(), 'tarde', a.exerciseId)).status).toBe(204);
+      expect(await logsOf(pet)).toEqual(before.filter((row) => row.shift !== 'tarde'));
+    });
+
+    it('no elimina los registros históricos sin turno; sin puntuación del turno responde 404', async () => {
+      const { ana, pet, a } = await scenario();
+      const legacy = await insertLog(ana, pet, a, { shift: null, score: 1 });
+      await score(ana, pet, today(), 'manana', a.exerciseId, { levelId: a.levelId, score: 4 });
+      const legacyBefore = (await logsOf(pet)).filter((row) => row.shift === null);
+
+      expect((await unscore(ana, pet, today(), 'manana', a.exerciseId)).status).toBe(204);
+      expect((await logsOf(pet)).filter((row) => row.shift === null)).toEqual(legacyBefore);
+
+      // El registro sin turno no se confunde con la puntuación del turno: no hay nada que quitar.
+      const again = await unscore(ana, pet, today(), 'manana', a.exerciseId);
+      expect(again.status).toBe(404);
+      expect(again.body.error).toEqual({ code: 'NOT_FOUND', message: 'Puntuación no encontrada' });
+      expect((await logsOf(pet)).map((row) => row.id)).toEqual([legacy]);
+    });
+
+    it('no elimina puntuaciones de otra fecha ni de otro ejercicio', async () => {
+      const { ana, pet, a } = await scenario();
+      const b = await createExercise(null, 'Quieto');
+      await setPlan(ana, pet, plan({ casa: [a.exerciseId, b.exerciseId] }));
+      await score(ana, pet, daysAgo(1), 'manana', a.exerciseId, { levelId: a.levelId, score: 1 });
+      await score(ana, pet, today(), 'manana', b.exerciseId, { levelId: b.levelId, score: 2 });
+      await score(ana, pet, today(), 'manana', a.exerciseId, { levelId: a.levelId, score: 3 });
+      const before = await logsOf(pet);
+
+      expect((await unscore(ana, pet, today(), 'manana', a.exerciseId)).status).toBe(204);
+      const after = await logsOf(pet);
+      expect(after).toHaveLength(2);
+      expect(after).toEqual(
+        before.filter((row) => !(row.exercise_id === a.exerciseId && row.trained_on === today())),
+      );
+    });
+
+    it('un turno desactivado es 409 SHIFT_DISABLED y conserva la puntuación; los demás turnos se pueden quitar', async () => {
+      const { ana, pet, a } = await scenario();
+      await score(ana, pet, today(), 'manana', a.exerciseId, { levelId: a.levelId, score: 2 });
+      await score(ana, pet, today(), 'tarde', a.exerciseId, { levelId: a.levelId, score: 3 });
+      await setPlan(ana, pet, plan({ casa: [a.exerciseId] }, ['manana']));
+      const before = await logsOf(pet);
+
+      const closed = await unscore(ana, pet, today(), 'manana', a.exerciseId);
+      expect(closed.status).toBe(409);
+      expect(closed.body.error.code).toBe('SHIFT_DISABLED');
+      expect(await logsOf(pet)).toEqual(before);
+
+      expect((await unscore(ana, pet, today(), 'tarde', a.exerciseId)).status).toBe(204);
+      expect((await logsOf(pet)).map((row) => row.shift)).toEqual(['manana']);
+    });
+
+    it('un ejercicio que ya no está en el plan es 409 EXERCISE_NOT_IN_PLAN y conserva su registro', async () => {
+      const { ana, pet, a } = await scenario();
+      await score(ana, pet, today(), 'manana', a.exerciseId, { levelId: a.levelId, score: 2 });
+      await setPlan(ana, pet, plan());
+      const before = await logsOf(pet);
+
+      const response = await unscore(ana, pet, today(), 'manana', a.exerciseId);
+      expect(response.status).toBe(409);
+      expect(response.body.error.code).toBe('EXERCISE_NOT_IN_PLAN');
+      expect(await logsOf(pet)).toEqual(before);
+    });
+
+    it('un turno desactivado se informa antes que un ejercicio fuera del plan', async () => {
+      const { ana, pet, a } = await scenario();
+      const outside = await createExercise(null, 'Fuera');
+      await setPlan(ana, pet, plan({ casa: [a.exerciseId] }, ['noche']));
+      const response = await unscore(ana, pet, today(), 'noche', outside.exerciseId);
+      expect(response.status).toBe(409);
+      expect(response.body.error.code).toBe('SHIFT_DISABLED');
+    });
+
+    it('si no existe la puntuación responde 404 «Puntuación no encontrada» y no borra nada', async () => {
+      const { ana, pet, a } = await scenario();
+      const other = await insertLog(ana, pet, a, { shift: 'tarde' });
+
+      const response = await unscore(ana, pet, today(), 'manana', a.exerciseId);
+      expect(response.status).toBe(404);
+      expect(response.body.error).toEqual({
+        code: 'NOT_FOUND',
+        message: 'Puntuación no encontrada',
+      });
+      expect((await logsOf(pet)).map((row) => row.id)).toEqual([other]);
+    });
+
+    it('repetir la petición tras quitarla da 404 la segunda vez', async () => {
+      const { ana, pet, a } = await scenario();
+      await score(ana, pet, today(), 'manana', a.exerciseId, { levelId: a.levelId, score: 3 });
+      const statuses = [
+        (await unscore(ana, pet, today(), 'manana', a.exerciseId)).status,
+        (await unscore(ana, pet, today(), 'manana', a.exerciseId)).status,
+      ];
+      expect(statuses).toEqual([204, 404]);
+    });
+
+    describe('aislamiento entre personas', () => {
+      it('los registros de otra persona permanecen intactos, también con el mismo ejercicio, fecha y turno', async () => {
+        const { ana, pet, a } = await scenario();
+        const bea = await createUser('bea@example.com');
+        const beaPet = await createPet(bea.id, 'De Bea');
+        await setPlan(bea, beaPet, plan({ casa: [a.exerciseId] }));
+        await score(ana, pet, today(), 'manana', a.exerciseId, { levelId: a.levelId, score: 1 });
+        await score(bea, beaPet, today(), 'manana', a.exerciseId, { levelId: a.levelId, score: 4 });
+        await insertLog(bea, beaPet, a, { shift: null, score: 2 });
+        const beaBefore = await logsOf(beaPet);
+
+        expect((await unscore(ana, pet, today(), 'manana', a.exerciseId)).status).toBe(204);
+        expect(await logsOf(pet)).toEqual([]);
+        expect(await logsOf(beaPet)).toEqual(beaBefore);
+      });
+
+      it('una mascota ajena o inexistente es 404 «Mascota no encontrada» y no borra nada', async () => {
+        const { ana, pet, a } = await scenario();
+        const bea = await createUser('bea@example.com');
+        await score(ana, pet, today(), 'manana', a.exerciseId, { levelId: a.levelId, score: 3 });
+        const before = await logsOf(pet);
+
+        for (const petId of [pet, '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10']) {
+          const user = petId === pet ? bea : ana;
+          const response = await unscore(user, petId, today(), 'manana', a.exerciseId);
+          expect(response.status).toBe(404);
+          expect(response.body.error.message).toBe('Mascota no encontrada');
+        }
+        expect(await logsOf(pet)).toEqual(before);
+      });
+
+      it('un ejercicio privado de otra persona o inexistente es 404 «Ejercicio no encontrado»', async () => {
+        const { ana, pet, a } = await scenario();
+        const bea = await createUser('bea@example.com');
+        const secret = await createExercise(bea.id, 'Secreto');
+        await score(ana, pet, today(), 'manana', a.exerciseId, { levelId: a.levelId, score: 3 });
+        const before = await logsOf(pet);
+
+        for (const exerciseId of [secret.exerciseId, '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10']) {
+          const response = await unscore(ana, pet, today(), 'manana', exerciseId);
+          expect(response.status).toBe(404);
+          expect(response.body.error.message).toBe('Ejercicio no encontrado');
+        }
+        expect(await logsOf(pet)).toEqual(before);
+      });
+    });
+
+    describe('protecciones y fechas', () => {
+      it('sin sesión es 401 y sin token CSRF es 403, y no borran nada', async () => {
+        const { ana, pet, a } = await scenario();
+        await score(ana, pet, today(), 'manana', a.exerciseId, { levelId: a.levelId, score: 3 });
+        const before = await logsOf(pet);
+        const path = pathFor(pet, today(), 'manana', a.exerciseId);
+
+        const anonymous = await request(app).delete(path).set('Origin', TEST_APP_ORIGIN);
+        const noCsrf = await request(app)
+          .delete(path)
+          .set('Cookie', ana.cookie)
+          .set('Origin', TEST_APP_ORIGIN);
+        expect([anonymous.status, noCsrf.status]).toEqual([401, 403]);
+        expect(await logsOf(pet)).toEqual(before);
+      });
+
+      it('admite hoy y hace 30 días y quita exactamente ese día', async () => {
+        const { ana, pet, a } = await scenario();
+        for (const date of [today(), daysAgo(30)]) {
+          await score(ana, pet, date, 'manana', a.exerciseId, { levelId: a.levelId, score: 3 });
+        }
+        for (const date of [today(), daysAgo(30)]) {
+          expect((await unscore(ana, pet, date, 'manana', a.exerciseId)).status).toBe(204);
+        }
+        expect(await logsOf(pet)).toEqual([]);
+      });
+
+      it('rechaza hace 31 días y mañana con 400 y conserva el registro', async () => {
+        const { ana, pet, a } = await scenario();
+        const tooOld = await insertLog(ana, pet, a, { shift: 'manana', date: daysAgo(31) });
+        const before = await logsOf(pet);
+
+        for (const date of [daysAgo(31), addDaysToCalendarDate(today(), 1)]) {
+          const response = await unscore(ana, pet, date, 'manana', a.exerciseId);
+          expect(response.status).toBe(400);
+          expect(response.body.error.details[0].path).toBe('date');
+        }
+        expect(await logsOf(pet)).toEqual(before);
+        expect((await logsOf(pet)).map((row) => row.id)).toContain(tooOld);
+      });
+    });
+
+    // El Historial conserva su borrado libre: no aplica las reglas de «Entrenar».
+    describe('el borrado general del Historial (DELETE /api/training-logs/:id)', () => {
+      it('sigue eliminando cualquier registro propio, sea cual sea su fecha, turno o presencia en el plan', async () => {
+        const { ana, pet, a } = await scenario();
+        const retired = await createExercise(ana.id, 'Retirado'); // nunca estuvo en el plan
+        await setPlan(ana, pet, plan({ casa: [a.exerciseId] }, ['noche']));
+        const tooOld = await insertLog(ana, pet, a, { shift: 'manana', date: daysAgo(45) });
+        const disabledShift = await insertLog(ana, pet, a, { shift: 'noche' });
+        const notInPlan = await insertLog(ana, pet, retired, { shift: 'manana' });
+        const legacy = await insertLog(ana, pet, a, { shift: null, date: daysAgo(400) });
+
+        // El endpoint de «Entrenar» rechaza esos mismos casos...
+        expect((await unscore(ana, pet, daysAgo(45), 'manana', a.exerciseId)).status).toBe(400);
+        expect((await unscore(ana, pet, today(), 'noche', a.exerciseId)).status).toBe(409);
+        expect((await unscore(ana, pet, today(), 'manana', retired.exerciseId)).status).toBe(409);
+        expect(await logsOf(pet)).toHaveLength(4);
+
+        // ...y el del Historial los elimina todos.
+        for (const id of [tooOld, disabledShift, notInPlan, legacy]) {
+          const response = await deleteLog(ana, id);
+          expect(response.status).toBe(204);
+          expect(response.text).toBe('');
+        }
+        expect(await logsOf(pet)).toEqual([]);
+      });
+
+      it('sigue sin eliminar los registros de otra persona (404) ni los inexistentes', async () => {
+        const { ana, pet, a } = await scenario();
+        const bea = await createUser('bea@example.com');
+        const beaPet = await createPet(bea.id, 'De Bea');
+        const foreign = await insertLog(bea, beaPet, a, { shift: 'manana' });
+        const mine = await insertLog(ana, pet, a, { shift: 'manana' });
+
+        const response = await deleteLog(ana, foreign);
+        expect(response.status).toBe(404);
+        expect((await deleteLog(ana, '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10')).status).toBe(404);
+        expect((await logsOf(beaPet)).map((row) => row.id)).toEqual([foreign]);
+        expect((await logsOf(pet)).map((row) => row.id)).toEqual([mine]);
+      });
     });
   });
 });

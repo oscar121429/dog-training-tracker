@@ -8,6 +8,7 @@ import type pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { closeTestPool, openTestPool } from '../testing/openTestPool.js';
 import { resetTestDatabase } from '../testing/testDatabase.js';
+import { createTrainingLogRepository } from '../trainingLogs/trainingLogRepository.js';
 import { createPlanRepository, type PlanRepository } from './planRepository.js';
 
 // Pruebas contra PostgreSQL de pruebas (openTestPool exige una base *_test y comprueba
@@ -955,6 +956,334 @@ describe('planRepository con PostgreSQL de pruebas', () => {
       const day = await repository.getDay(ana, pet, '2020-02-29');
       expect(day?.date).toBe('2020-02-29');
       expect(day?.shifts[0]?.entries[0]?.log?.id).toBe(logId);
+    });
+  });
+
+  // deleteScore: quita la puntuación de UNA celda (mascota, ejercicio, fecha y turno) con las mismas
+  // comprobaciones y el mismo orden que scoreExercise. El intervalo de fechas lo valida la ruta, no el
+  // repositorio, así que aquí se usan fechas fijas.
+  describe('deleteScore', () => {
+    const DAY = '2026-10-15';
+    const OTHER_DAY = '2026-10-14';
+    const OLD_DAY = '2020-02-29';
+
+    interface LogRow {
+      id: string;
+      exercise_id: string;
+      shift: string | null;
+      trained_on: string;
+      score: number;
+    }
+
+    // Registro insertado directamente (con o sin turno); devuelve su id.
+    const insertLog = async (
+      userId: string,
+      petId: string,
+      exercise: { exerciseId: string; levelId: string },
+      options: { shift: TrainingShift | null; date?: string; score?: number },
+    ): Promise<string> =>
+      (
+        await pool.query<{ id: string }>(
+          `INSERT INTO training_logs
+             (user_id, pet_id, exercise_id, level_id, shift, trained_on, score)
+           VALUES ($1, $2, $3, $4, $5, $6::date, $7) RETURNING id`,
+          [
+            userId,
+            petId,
+            exercise.exerciseId,
+            exercise.levelId,
+            options.shift,
+            options.date ?? DAY,
+            options.score ?? 3,
+          ],
+        )
+      ).rows[0]?.id ?? '';
+
+    const rowsOf = async (petId: string): Promise<LogRow[]> =>
+      (
+        await pool.query<LogRow>(
+          `SELECT id, exercise_id, shift, to_char(trained_on, 'YYYY-MM-DD') AS trained_on, score
+           FROM training_logs WHERE pet_id = $1
+           ORDER BY trained_on, shift NULLS FIRST, exercise_id, id`,
+          [petId],
+        )
+      ).rows;
+
+    const levelOf = async (exerciseId: string): Promise<string> =>
+      (
+        await pool.query<{ id: string }>('SELECT id FROM exercise_levels WHERE exercise_id = $1', [
+          exerciseId,
+        ])
+      ).rows[0]?.id ?? '';
+
+    // Ana con una mascota y dos ejercicios propios (A y B) en el plan común, con los cuatro turnos activos.
+    const scenario = async () => {
+      const ana = await createUser('ana@example.com');
+      const pet = await createPet(ana);
+      const a = await createExercise(ana, 'A');
+      const b = await createExercise(ana, 'B');
+      await repository.replacePlan(ana, pet, commonPlan([a.exerciseId, b.exerciseId]));
+      return { ana, pet, a, b };
+    };
+
+    it('elimina la puntuación propia del turno, fecha y ejercicio indicados', async () => {
+      const { ana, pet, a } = await scenario();
+      await insertLog(ana, pet, a, { shift: 'manana', score: 4 });
+
+      expect(await repository.deleteScore(ana, pet, DAY, 'manana', a.exerciseId)).toEqual({
+        removed: true,
+      });
+      expect(await rowsOf(pet)).toEqual([]);
+    });
+
+    it('no elimina las puntuaciones de otros turnos del mismo ejercicio y fecha', async () => {
+      const { ana, pet, a } = await scenario();
+      for (const [index, shift] of ALL_SHIFTS.entries()) {
+        await insertLog(ana, pet, a, { shift, score: index });
+      }
+      const before = await rowsOf(pet);
+
+      expect(await repository.deleteScore(ana, pet, DAY, 'tarde', a.exerciseId)).toEqual({
+        removed: true,
+      });
+      // Quedan exactamente las otras tres, sin cambios.
+      expect(await rowsOf(pet)).toEqual(before.filter((row) => row.shift !== 'tarde'));
+    });
+
+    it('no elimina los registros históricos sin turno (shift NULL), que no cuentan como puntuación', async () => {
+      const { ana, pet, a } = await scenario();
+      await insertLog(ana, pet, a, { shift: null, score: 1 });
+      await insertLog(ana, pet, a, { shift: null, score: 2 });
+      await insertLog(ana, pet, a, { shift: 'manana', score: 4 });
+      const legacyBefore = (await rowsOf(pet)).filter((row) => row.shift === null);
+      expect(legacyBefore).toHaveLength(2);
+
+      expect(await repository.deleteScore(ana, pet, DAY, 'manana', a.exerciseId)).toEqual({
+        removed: true,
+      });
+      expect((await rowsOf(pet)).filter((row) => row.shift === null)).toEqual(legacyBefore);
+
+      // Sin puntuación en el turno, los registros sin turno no se borran en su lugar.
+      expect(await repository.deleteScore(ana, pet, DAY, 'manana', a.exerciseId)).toEqual({
+        removed: false,
+        reason: 'score_not_found',
+      });
+      expect((await rowsOf(pet)).filter((row) => row.shift === null)).toEqual(legacyBefore);
+    });
+
+    it('no elimina puntuaciones de otra fecha ni de otro ejercicio', async () => {
+      const { ana, pet, a, b } = await scenario();
+      await insertLog(ana, pet, a, { shift: 'manana', date: OTHER_DAY });
+      await insertLog(ana, pet, a, { shift: 'manana', date: OLD_DAY });
+      await insertLog(ana, pet, b, { shift: 'manana', date: DAY });
+      await insertLog(ana, pet, a, { shift: 'manana', date: DAY });
+      const before = await rowsOf(pet);
+
+      expect(await repository.deleteScore(ana, pet, DAY, 'manana', a.exerciseId)).toEqual({
+        removed: true,
+      });
+      const after = await rowsOf(pet);
+      expect(after).toHaveLength(3);
+      expect(after).toEqual(
+        before.filter((row) => !(row.exercise_id === a.exerciseId && row.trained_on === DAY)),
+      );
+    });
+
+    describe('reglas del plan y del turno', () => {
+      it('un turno desactivado se rechaza (shift_disabled) y no borra nada; los demás turnos siguen funcionando', async () => {
+        const { ana, pet, a } = await scenario();
+        await insertLog(ana, pet, a, { shift: 'manana', score: 2 });
+        await insertLog(ana, pet, a, { shift: 'tarde', score: 3 });
+        await repository.replacePlan(ana, pet, commonPlan([a.exerciseId], ['manana']));
+        const before = await rowsOf(pet);
+
+        expect(await repository.deleteScore(ana, pet, DAY, 'manana', a.exerciseId)).toEqual({
+          removed: false,
+          reason: 'shift_disabled',
+        });
+        expect(await rowsOf(pet)).toEqual(before);
+
+        expect(await repository.deleteScore(ana, pet, DAY, 'tarde', a.exerciseId)).toEqual({
+          removed: true,
+        });
+        expect((await rowsOf(pet)).map((row) => row.shift)).toEqual(['manana']);
+      });
+
+      it('un ejercicio que ya no está en el plan se rechaza (exercise_not_in_plan) y su registro se conserva', async () => {
+        const { ana, pet, a, b } = await scenario();
+        await insertLog(ana, pet, a, { shift: 'manana', score: 2 });
+        await repository.replacePlan(ana, pet, commonPlan([b.exerciseId]));
+        const before = await rowsOf(pet);
+
+        expect(await repository.deleteScore(ana, pet, DAY, 'manana', a.exerciseId)).toEqual({
+          removed: false,
+          reason: 'exercise_not_in_plan',
+        });
+        expect(await rowsOf(pet)).toEqual(before);
+      });
+
+      it('un ejercicio accesible que nunca estuvo en el plan también es exercise_not_in_plan', async () => {
+        const { ana, pet } = await scenario();
+        const never = await createExercise(ana, 'Nunca');
+        expect(await repository.deleteScore(ana, pet, DAY, 'manana', never.exerciseId)).toEqual({
+          removed: false,
+          reason: 'exercise_not_in_plan',
+        });
+      });
+
+      it('un turno desactivado se informa antes que un ejercicio fuera del plan', async () => {
+        const { ana, pet, a } = await scenario();
+        const outside = await createExercise(ana, 'Fuera');
+        await repository.replacePlan(ana, pet, commonPlan([a.exerciseId], ['noche']));
+        expect(await repository.deleteScore(ana, pet, DAY, 'noche', outside.exerciseId)).toEqual({
+          removed: false,
+          reason: 'shift_disabled',
+        });
+      });
+
+      it('sin filas de turnos (mascota creada directamente) el turno cuenta como activo', async () => {
+        const ana = await createUser('ana@example.com');
+        const pet = await createPet(ana); // sin pet_training_shifts
+        const a = await createExercise(ana, 'A');
+        await repository.replacePlan(ana, pet, commonPlan([a.exerciseId]));
+        await pool.query('DELETE FROM pet_training_shifts WHERE pet_id = $1', [pet]);
+        await insertLog(ana, pet, a, { shift: 'casa' });
+
+        expect(await repository.deleteScore(ana, pet, DAY, 'casa', a.exerciseId)).toEqual({
+          removed: true,
+        });
+      });
+    });
+
+    it('devuelve score_not_found si no existe la puntuación y no escribe nada; repetirlo da el mismo resultado', async () => {
+      const { ana, pet, a } = await scenario();
+      const other = await insertLog(ana, pet, a, { shift: 'tarde' });
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        expect(await repository.deleteScore(ana, pet, DAY, 'manana', a.exerciseId)).toEqual({
+          removed: false,
+          reason: 'score_not_found',
+        });
+      }
+      expect((await rowsOf(pet)).map((row) => row.id)).toEqual([other]);
+
+      // Tras quitar una puntuación existente, quitarla otra vez ya no la encuentra.
+      await insertLog(ana, pet, a, { shift: 'manana' });
+      expect((await repository.deleteScore(ana, pet, DAY, 'manana', a.exerciseId)).removed).toBe(
+        true,
+      );
+      expect(await repository.deleteScore(ana, pet, DAY, 'manana', a.exerciseId)).toEqual({
+        removed: false,
+        reason: 'score_not_found',
+      });
+    });
+
+    describe('aislamiento entre personas', () => {
+      it('los registros de otra persona permanecen intactos, también con el mismo ejercicio, fecha y turno', async () => {
+        const ana = await createUser('ana@example.com');
+        const bea = await createUser('bea@example.com');
+        const anaPet = await createPet(ana);
+        const beaPet = await createPet(bea, 'De Bea');
+        const shared = await createGlobalExercise('Sentado');
+        const level = await levelOf(shared);
+        const exercise = { exerciseId: shared, levelId: level };
+        await repository.replacePlan(ana, anaPet, commonPlan([shared]));
+        await repository.replacePlan(bea, beaPet, commonPlan([shared]));
+        await insertLog(ana, anaPet, exercise, { shift: 'manana', score: 1 });
+        await insertLog(bea, beaPet, exercise, { shift: 'manana', score: 4 });
+        await insertLog(bea, beaPet, exercise, { shift: null, score: 2 });
+        const beaBefore = await rowsOf(beaPet);
+
+        expect(await repository.deleteScore(ana, anaPet, DAY, 'manana', shared)).toEqual({
+          removed: true,
+        });
+        expect(await rowsOf(anaPet)).toEqual([]);
+        expect(await rowsOf(beaPet)).toEqual(beaBefore);
+      });
+
+      it('una mascota ajena o inexistente es pet_not_found y no borra nada', async () => {
+        const ana = await createUser('ana@example.com');
+        const bea = await createUser('bea@example.com');
+        const anaPet = await createPet(ana);
+        const a = await createExercise(ana, 'A');
+        await repository.replacePlan(ana, anaPet, commonPlan([a.exerciseId]));
+        await insertLog(ana, anaPet, a, { shift: 'manana' });
+        const before = await rowsOf(anaPet);
+
+        expect(await repository.deleteScore(bea, anaPet, DAY, 'manana', a.exerciseId)).toEqual({
+          removed: false,
+          reason: 'pet_not_found',
+        });
+        expect(
+          await repository.deleteScore(
+            ana,
+            '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10',
+            DAY,
+            'manana',
+            a.exerciseId,
+          ),
+        ).toEqual({ removed: false, reason: 'pet_not_found' });
+        expect(await rowsOf(anaPet)).toEqual(before);
+      });
+
+      it('un ejercicio privado de otra persona o inexistente es exercise_not_found', async () => {
+        const { ana, pet, a } = await scenario();
+        const bea = await createUser('bea@example.com');
+        const secret = await createExercise(bea, 'Secreto');
+        await insertLog(ana, pet, a, { shift: 'manana' });
+        const before = await rowsOf(pet);
+
+        for (const exerciseId of [secret.exerciseId, '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10']) {
+          expect(await repository.deleteScore(ana, pet, DAY, 'manana', exerciseId)).toEqual({
+            removed: false,
+            reason: 'exercise_not_found',
+          });
+        }
+        expect(await rowsOf(pet)).toEqual(before);
+      });
+    });
+
+    it('no modifica el plan ni los turnos', async () => {
+      const { ana, pet, a } = await scenario();
+      await repository.replacePlan(ana, pet, commonPlan([a.exerciseId], ['noche']));
+      await insertLog(ana, pet, a, { shift: 'manana' });
+      const planBefore = await repository.getPlan(ana, pet);
+
+      await repository.deleteScore(ana, pet, DAY, 'manana', a.exerciseId);
+      expect(await repository.getPlan(ana, pet)).toEqual(planBefore);
+    });
+
+    // El borrado libre del Historial (trainingLogRepository.delete) no depende de la fecha, del turno ni
+    // del plan: es otra operación, que deleteScore no sustituye.
+    it('el borrado general del Historial sigue eliminando cualquier registro propio, sea cual sea su fecha, turno o plan', async () => {
+      const { ana, pet, a } = await scenario();
+      const bea = await createUser('bea@example.com');
+      const beaPet = await createPet(bea, 'De Bea');
+      const beaExercise = await createExercise(bea, 'De Bea');
+      const retired = await createExercise(ana, 'Retirado'); // nunca estuvo en el plan
+      await repository.replacePlan(ana, pet, commonPlan([a.exerciseId], ['noche']));
+      const history = createTrainingLogRepository(pool);
+
+      const old = await insertLog(ana, pet, a, { shift: 'manana', date: OLD_DAY });
+      const disabledShift = await insertLog(ana, pet, a, { shift: 'noche' });
+      const notInPlan = await insertLog(ana, pet, retired, { shift: 'manana' });
+      const legacy = await insertLog(ana, pet, a, { shift: null, date: OLD_DAY });
+      const foreign = await insertLog(bea, beaPet, beaExercise, { shift: 'manana' });
+
+      // deleteScore sí aplica las reglas de «Entrenar»...
+      expect((await repository.deleteScore(ana, pet, DAY, 'noche', a.exerciseId)).removed).toBe(
+        false,
+      );
+      expect(
+        (await repository.deleteScore(ana, pet, DAY, 'manana', retired.exerciseId)).removed,
+      ).toBe(false);
+      // ...y el Historial borra todos los propios, pero nunca el ajeno.
+      expect(await history.delete(ana, foreign)).toBe(false);
+      for (const id of [old, disabledShift, notInPlan, legacy]) {
+        expect(await history.delete(ana, id)).toBe(true);
+      }
+      expect(await rowsOf(pet)).toEqual([]);
+      expect((await rowsOf(beaPet)).map((row) => row.id)).toEqual([foreign]);
     });
   });
 });
