@@ -464,7 +464,7 @@ las migraciones pendientes y vacía las tablas de `dogapp_test` (ver `README.md`
 
 ## Planificación diaria por turnos
 
-**Estado: backend, editor del plan y pantalla «Entrenar» implementados y probados con tests unitarios.** Existen
+**Estado: backend, editor del plan y pantalla «Entrenar» implementados, probados con tests unitarios y verificados a mano en un navegador real (E8, 4 de noviembre de 2026; ver «Verificación manual (E8)»).** Existen
 los contratos compartidos, las migraciones, el repositorio y las rutas del plan, la vista diaria y la
 puntuación idempotente, y los turnos se crean al dar de alta una mascota. En el cliente existen el **editor
 del plan** (ver «Editor del plan (cliente)», que usa `services/plan.ts`) y la pantalla **«Entrenar»** (ver
@@ -653,10 +653,13 @@ equivale a «Seguir editando», y al cerrarse se quita `inert` y el foco vuelve 
 el aviso abierto (se guarda, se descarta o se deshacen a mano), el aviso se cierra solo y la navegación
 detenida se cancela con `blocker.reset()`: se permanece en la página, nunca se navega sin una decisión.
 
-Limitaciones: la protección se ha probado con tests en jsdom, no en un navegador real. jsdom no aplica
+Limitaciones: la protección se ha probado con tests en jsdom y se verificó a mano en un navegador real (ver
+«Verificación manual (E8)»); no consta verificación con lectores de pantalla. jsdom no aplica
 `inert` ni el orden real de tabulación, así que el atributo `inert` y la trampa de foco se comprueban por
-su efecto en el DOM, no por el comportamiento del navegador; tampoco se han probado el aviso de
-`beforeunload`, el parpadeo de la URL al bloquear Atrás/Adelante ni los lectores de pantalla. Una sesión
+su efecto en el DOM, no por el comportamiento del navegador; los tests no cubren el aviso de
+`beforeunload`, el parpadeo de la URL al bloquear Atrás/Adelante ni los lectores de pantalla (el aviso de
+recarga y Atrás se comprobaron a mano en el editor del plan; del parpadeo de la URL y de los lectores de
+pantalla no consta verificación). Una sesión
 caducada al guardar (401) pierde el borrador, como se indica arriba. El guardado sustituye el plan
 entero (el último que guarda gana) y no hay control de concurrencia entre pestañas ni dispositivos.
 
@@ -720,8 +723,9 @@ la ficha de la mascota. No hay mascota activa persistente: la mascota y la fecha
 
 Limitaciones: los controles de una tarjeta se bloquean mientras se guarda o se quita (comportamiento de
 `ExerciseScoreCard`); el estado resiste cambios posteriores al envío, pero la interfaz no los permite.
-El DELETE de registros no comprueba turno ni fecha en el servidor. Todo está probado con tests en jsdom,
-no en un navegador real (foco, `beforeunload` y lectores de pantalla, ver «Pendiente»).
+El DELETE de registros no comprueba turno ni fecha en el servidor. Está probado con tests en jsdom y, además,
+verificado a mano en un navegador real (ver «Verificación manual (E8)»); no consta verificación con lectores
+de pantalla (ver «Pendiente»).
 
 ### Pruebas
 
@@ -747,10 +751,26 @@ no en un navegador real (foco, `beforeunload` y lectores de pantalla, ver «Pend
   simulado), `TrainingPetSelectPage` y `TrainingRoutes` (rutas, sesión, menú, ficha y protección con la
   aplicación real sobre un router de datos en memoria).
 
+### Verificación manual (E8)
+
+El 4 de noviembre de 2026 la persona responsable del proyecto verificó a mano, en Chrome (vista de escritorio y
+emulación de vista móvil mediante las herramientas de desarrollo de Chrome, sin teléfono físico) y contra
+`dogapp_dev`, el inicio de sesión, el menú, «Mis mascotas», el editor del plan (carga, ejercicios,
+turnos, aviso de cambios sin guardar y guardado), «Entrenar» (selector, pestañas, fechas, guardar, modificar
+y quitar puntuaciones, turnos desactivados y ejercicios retirados) y el Historial. Resultado correcto, con
+una incidencia cosmética (H1, ver «Pendiente»). Es una comprobación manual y no automatizada: no hay un
+registro detallado caso por caso de las salidas protegidas de «Entrenar» (fecha, mascota, enlaces, Atrás y
+recarga) y **no consta verificación con lectores de pantalla** (NVDA, Narrador) ni con zoom. Los límites de
+jsdom descritos arriba (`inert`, orden de tabulación) solo se contrastaron de forma general en esa
+comprobación manual.
+
 ### Pendiente (no implementado)
 
-- Verificar «Entrenar» y el editor del plan en un navegador real contra `dogapp_dev` (ya migrada): hoy solo
-  hay tests unitarios con servicios simulados.
+- Verificar «Entrenar» y el editor del plan con lectores de pantalla (NVDA, Narrador) y con zoom.
+- **H1 (cosmética):** la fecha de la barra superior (`formatToday` en `AppShell.tsx`) se trunca en vista
+  móvil (~375 px); la función está exportada y la usan tests.
+- Las dos tarjetas de solo lectura (`ReadOnlyEntryCard` y `DisabledShiftEntryCard`) tienen cierta duplicación.
+- El bundle del cliente supera los 500 kB de los que avisa Vite (558 kB el 4 de noviembre de 2026).
 - Ajustar los textos de borrado de mascota (también se elimina su plan) y de ejercicio (sale de los
   planes); hoy no los mencionan.
 - `DELETE /api/training-logs/:id` no valida turno activo ni intervalo de fechas (solo lo hace la

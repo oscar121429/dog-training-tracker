@@ -1,6 +1,6 @@
 # Dog Training App
 
-Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). Está implementada la **planificación diaria por turnos**: un plan común de hasta 30 ejercicios por mascota, cuatro turnos (Casa, Mañana, Tarde y Noche) con estado y puntuaciones independientes, el **editor del plan** (`/app/mascotas/:petId/plan`) y la pantalla **«Entrenar»** (`/app/entrenar`), donde se puntúa cada ejercicio por turno y fecha (hoy y los 30 días anteriores). Hay un acceso «Entrenar» en el menú y en la ficha de cada mascota. Las pantallas del plan y de «Entrenar» están probadas con tests unitarios, pero **todavía no se han verificado en un navegador real** (verificación manual E8 pendiente); sus migraciones (`add-training-shifts` y `unify-plan-across-shifts`) ya están aplicadas en `dogapp_dev` y en `dogapp_test` (ver «Migraciones» y `docs/roadmap.md`). Quedan el panel de progreso (Fase 5) y la preparación para producción (Fase 6).
+Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). Está implementada la **planificación diaria por turnos**: un plan común de hasta 30 ejercicios por mascota, cuatro turnos (Casa, Mañana, Tarde y Noche) con estado y puntuaciones independientes, el **editor del plan** (`/app/mascotas/:petId/plan`) y la pantalla **«Entrenar»** (`/app/entrenar`), donde se puntúa cada ejercicio por turno y fecha (hoy y los 30 días anteriores). Hay un acceso «Entrenar» en el menú y en la ficha de cada mascota. Las pantallas del plan y de «Entrenar» están probadas con tests unitarios y, el 4 de noviembre de 2026, se verificaron **manualmente en un navegador real** contra `dogapp_dev` (E8 completada funcionalmente; ver «Verificación manual (E8)»); sus migraciones (`add-training-shifts` y `unify-plan-across-shifts`) ya están aplicadas en `dogapp_dev` y en `dogapp_test` (ver «Migraciones» y `docs/roadmap.md`). Quedan el panel de progreso (Fase 5) y la preparación para producción (Fase 6).
 
 ## Requisitos
 
@@ -86,7 +86,26 @@ integración** son de una validación anterior (3 de noviembre de 2026) y **no s
 desde los cambios del cliente (no tocan el servidor). Son cifras puntuales de esas ejecuciones, no una
 garantía actual: cambian con el código.
 
+### Verificación manual (E8)
+
+El 4 de noviembre de 2026 se verificaron a mano, en un navegador real (Chrome, en vista de escritorio y con
+emulación de vista móvil mediante las herramientas de desarrollo de Chrome, sin teléfono físico) y contra
+`dogapp_dev`, el inicio de sesión, el menú, «Mis mascotas», el editor del plan (carga, ejercicios, turnos,
+aviso de cambios sin guardar y guardado), «Entrenar» (selector de mascota, pestañas de turno, navegación
+por fechas, guardar, modificar y quitar puntuaciones, turnos desactivados y ejercicios retirados) y el
+Historial. Es una comprobación manual, **no** una prueba automatizada: sus resultados proceden de la
+persona que la realizó y no están registrados en ningún test.
+
+No consta verificación con lectores de pantalla (NVDA, Narrador) ni con zoom, y de las salidas protegidas
+de «Entrenar» no hay un resultado detallado caso por caso. Incidencia cosmética conocida: la fecha de la
+barra superior se trunca en vista móvil (ver `docs/roadmap.md`).
+
 ### Pruebas de integración (con PostgreSQL)
+
+> **Advertencia (4 de noviembre de 2026): no ejecutes `npm run test:int` por ahora.** `dogapp_test` contiene
+> actualmente una copia de los datos de desarrollo (se usó para ensayar la migración de `dogapp_dev`) y
+> `npm run test:int` **vacía sus tablas**. No se deben ejecutar los tests de integración hasta que la base de
+> pruebas se haya preparado de nuevo. La copia de seguridad de `dogapp_dev` está fuera del repositorio.
 
 Usan una base **independiente** cuyo nombre debe terminar en `_test`. Crea la base una vez con un
 superusuario de PostgreSQL (el rol de la aplicación no tiene `CREATEDB`):

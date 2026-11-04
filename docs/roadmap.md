@@ -18,7 +18,7 @@ canino (mascotas, ejercicios y registros diarios de progreso).
 | 2    | Perfil y gestión de mascotas      | En curso (CRUD implementado y migrado)           |
 | 3    | Catálogo de ejercicios            | Implementada                                     |
 | 4    | Registros de entrenamiento        | Implementada (turnos: ver «4+»)                  |
-| 4+   | Planificación diaria por turnos   | Implementada (falta verificar en navegador real) |
+| 4+   | Planificación diaria por turnos   | Implementada y verificada a mano (E1–E8)         |
 | 5    | Panel de progreso                 | No iniciada; hay decisiones pendientes           |
 | 6    | Preparación para producción       | No iniciada                                      |
 
@@ -370,7 +370,8 @@ se pueda puntuar cada ejercicio de forma independiente en cada turno.
 **Avance** (detalle técnico en `docs/architecture.md`, «Planificación diaria por turnos»)
 
 Estado: **backend completo y probado; editor del plan y pantalla «Entrenar» implementados (probados con
-tests unitarios, sin verificar en un navegador real; migraciones aplicadas en `dogapp_dev`).**
+tests unitarios y verificados a mano en un navegador real el 4 de noviembre de 2026 (E8); migraciones
+aplicadas en `dogapp_dev`).**
 
 Hecho:
 
@@ -439,22 +440,38 @@ Hecho:
 Bloques de la interfaz «Entrenar» (E1–E8 son los bloques de trabajo de esta interfaz, no fases del
 roadmap):
 
-| Bloque | Contenido                                                                    | Estado                |
-| ------ | ---------------------------------------------------------------------------- | --------------------- |
-| E1     | Helpers de fechas (Madrid) y de borradores, con tests                        | Completado            |
-| E2     | Tarjetas de ejercicio: editable y de solo lectura                            | Completado            |
-| E3     | Pestañas accesibles de los cuatro turnos                                     | Completado            |
-| E4     | Navegador de fechas y textos personalizables del aviso de cambios            | Completado            |
-| E5     | Pantalla `TrainingDayPage`: carga (a), guardado y protección (b), quitar (c) | Completado            |
-| E6     | Rutas, selector de mascota, menú y acceso desde la ficha                     | Completado            |
-| E7     | Documentación y validaciones finales                                         | En curso (esta tarea) |
-| E8     | Verificación manual en navegador real (`dogapp_dev` ya migrada)              | Pendiente             |
+| Bloque | Contenido                                                                    | Estado                 |
+| ------ | ---------------------------------------------------------------------------- | ---------------------- |
+| E1     | Helpers de fechas (Madrid) y de borradores, con tests                        | Completado             |
+| E2     | Tarjetas de ejercicio: editable y de solo lectura                            | Completado             |
+| E3     | Pestañas accesibles de los cuatro turnos                                     | Completado             |
+| E4     | Navegador de fechas y textos personalizables del aviso de cambios            | Completado             |
+| E5     | Pantalla `TrainingDayPage`: carga (a), guardado y protección (b), quitar (c) | Completado             |
+| E6     | Rutas, selector de mascota, menú y acceso desde la ficha                     | Completado             |
+| E7     | Documentación y validaciones finales                                         | Completado             |
+| E8     | Verificación manual en navegador real (`dogapp_dev` ya migrada)              | Completado (funcional) |
 
-Pendiente (no implementado):
+**E8 — verificación manual (4 de noviembre de 2026).** Realizada por la persona responsable del proyecto en
+Chrome, en vista de escritorio y con emulación de vista móvil mediante las herramientas de desarrollo de
+Chrome (sin teléfono físico), contra `dogapp_dev`. Cubre inicio de sesión, menú, «Mis mascotas», editor
+del plan (apertura, ejercicios, turnos, protección de cambios sin guardar y guardado), «Entrenar»
+(selector, pestañas, fechas, guardar, modificar y quitar puntuaciones, turnos desactivados y ejercicios
+retirados) e Historial. Resultado: correcto, con una sola incidencia cosmética (H1). Es una verificación
+manual, no automatizada, y no sustituye a los tests. **No consta verificación con lectores de pantalla
+(NVDA, Narrador) ni con zoom**, y no hay resultado detallado caso por caso de las salidas protegidas de
+«Entrenar» (cambio de fecha, de mascota, enlaces, Atrás y recarga).
 
-- [ ] **E8 — verificación manual** en un navegador real de «Entrenar» y del editor del plan (foco, lectores
-      de pantalla, Atrás/Adelante, aviso de `beforeunload` y aspecto en móvil) contra `dogapp_dev`, que
-      ya tiene las migraciones aplicadas: hoy solo hay tests unitarios con servicios simulados.
+Incidencias de la verificación manual:
+
+- [ ] **H1 (cosmética):** en vista móvil (~375 px) la fecha de la barra superior se trunca («Miércoles, 4 de
+      noviembr…»), porque `formatToday` (`AppShell.tsx`) usa día de la semana y mes largos y el párrafo lleva
+      `truncate`. Opciones sin decidir: abreviar mes y día solo en móvil, quitar el año en pantallas pequeñas o
+      permitir dos líneas. `formatToday` está exportada y la usan tests.
+
+Pendiente (mejoras y decisiones, no implementado):
+
+- [ ] **Verificación con lectores de pantalla** (NVDA, Narrador) y con zoom: sin constancia de que se haya
+      realizado.
 - [ ] `DELETE /api/training-logs/:id` no comprueba que el turno esté activo ni que la fecha esté en el
       intervalo de 30 días: esas reglas las aplica solo la interfaz de «Entrenar». Endurecerlo exigiría
       un cambio de backend (sin decidir).
@@ -462,6 +479,8 @@ Pendiente (no implementado):
       neutral para ambos.
 - [ ] El bundle del cliente supera los 500 kB de los que avisa Vite (558 kB, 158 kB comprimido, en el
       `build` del 4 de noviembre de 2026); no se ha medido si antes también lo hacía.
+- [ ] Las dos tarjetas de solo lectura (`ReadOnlyEntryCard` y `DisabledShiftEntryCard`) tienen cierta
+      duplicación; unificarlas es opcional y no se ha decidido.
 - [ ] Textos de borrado: el de una mascota debe mencionar también su plan, y el de un ejercicio que sale de
       los planes.
 - [ ] **[PROPUESTA]** Filtrar solo los registros «Sin turno» (hoy solo se ven al listar sin filtro de
