@@ -43,6 +43,11 @@ const levelNotFoundError: ApiErrorResponse = {
   error: { code: 'NOT_FOUND', message: 'Nivel no encontrado' },
 };
 
+// El ejercicio es del plan y el turno está activo, pero ese día no tiene puntuación en ese turno.
+const scoreNotFoundError: ApiErrorResponse = {
+  error: { code: 'NOT_FOUND', message: 'Puntuación no encontrada' },
+};
+
 const shiftDisabledError: ApiErrorResponse = {
   error: { code: API_ERROR_CODES.shiftDisabled, message: 'El turno está desactivado' },
 };
@@ -66,6 +71,8 @@ const notFound = (res: Response): void => {
 // admite cualquier fecha real: el intervalo de hoy a 30 días atrás solo restringe la escritura.
 // `PUT /:date/shifts/:shift/exercises/:exerciseId` puntúa un ejercicio del plan (idempotente) y además
 // exige CSRF (403), JSON (415) y Origin exacto (global en app.ts).
+// `DELETE /:date/shifts/:shift/exercises/:exerciseId` quita esa puntuación con las mismas reglas que el
+// PUT (es el borrado de «Entrenar»); el borrado libre del Historial es `DELETE /api/training-logs/:id`.
 export const createDayRouter = ({
   planRepository,
   authService,
@@ -172,6 +179,59 @@ export const createDayRouter = ({
       }
       const response: TrainingDayScoreResponse = { trainingLog: result.trainingLog };
       res.status(200).json(response);
+    },
+  );
+
+  // Quita la puntuación de un ejercicio en un turno y fecha. Sin cuerpo, así que no exige JSON. Orden de
+  // las comprobaciones, el mismo que el PUT salvo lo que depende del cuerpo (nivel): sesión (401), CSRF
+  // (403), ruta (400; un identificador mal formado, 404), intervalo de fechas (400) y, ya con la base de
+  // datos: mascota (404), ejercicio (404), turno desactivado (409), ejercicio fuera del plan (409) y, por
+  // último, puntuación inexistente (404). Solo borra la de ese turno: nunca otros turnos, otras fechas ni
+  // registros sin turno. Responde 204 sin cuerpo.
+  router.delete<{ petId: string; date: string; shift: string; exerciseId: string }>(
+    '/:date/shifts/:shift/exercises/:exerciseId',
+    requireCsrf,
+    async (req, res) => {
+      const params = trainingDayScoreParamsSchema.safeParse(req.params);
+      if (!params.success) {
+        const paths = new Set(params.error.issues.map((issue) => String(issue.path[0])));
+        if (paths.has('petId')) return notFound(res);
+        if (paths.has('date') || paths.has('shift')) {
+          return invalid(req, res, toSafeDetails(params.error.issues));
+        }
+        res.status(404).json(exerciseNotFoundError);
+        return;
+      }
+      const dateIssue = trainingDateIssue(params.data.date);
+      if (dateIssue !== null) return invalid(req, res, [{ path: 'date', message: dateIssue }]);
+
+      const { petId, date, shift, exerciseId } = params.data;
+      const result = await planRepository.deleteScore(
+        getAuthContext(res).user.id,
+        petId,
+        date,
+        shift,
+        exerciseId,
+      );
+      if (!result.removed) {
+        switch (result.reason) {
+          case 'pet_not_found':
+            return notFound(res);
+          case 'exercise_not_found':
+            res.status(404).json(exerciseNotFoundError);
+            return;
+          case 'shift_disabled':
+            res.status(409).json(shiftDisabledError);
+            return;
+          case 'exercise_not_in_plan':
+            res.status(409).json(exerciseNotInPlanError);
+            return;
+          case 'score_not_found':
+            res.status(404).json(scoreNotFoundError);
+            return;
+        }
+      }
+      res.status(204).end();
     },
   );
 

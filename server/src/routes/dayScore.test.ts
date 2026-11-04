@@ -7,7 +7,11 @@ import type { AuthService } from '../auth/authService.js';
 import { generateCsrfToken, generateSessionId } from '../auth/sessionTokens.js';
 import { createSecurityLogger } from '../logging/securityLog.js';
 import { TEST_APP_ORIGIN, testAppDeps } from '../testing/testApp.js';
-import type { PlanRepository, ScoreExerciseResult } from '../trainingPlan/planRepository.js';
+import type {
+  DeleteScoreResult,
+  PlanRepository,
+  ScoreExerciseResult,
+} from '../trainingPlan/planRepository.js';
 
 const USER = { id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', email: 'ana@example.com' };
 const PET_ID = '0b0f1c1e-4f6f-4a55-9a53-6f4f3c1f2a10';
@@ -60,6 +64,7 @@ const setup = () => {
     scoreExercise: vi
       .fn<PlanRepository['scoreExercise']>()
       .mockResolvedValue({ scored: true, trainingLog: storedLog }),
+    deleteScore: vi.fn<PlanRepository['deleteScore']>().mockResolvedValue({ removed: true }),
   };
   const app = createApp(
     testAppDeps({ checkDatabase: async () => true, authService, planRepository, securityLogger }),
@@ -76,6 +81,13 @@ const put = (app: ReturnType<typeof createApp>, path: string, body: unknown = BO
     .set('X-CSRF-Token', CSRF)
     .set('Content-Type', 'application/json')
     .send(JSON.stringify(body));
+
+const del = (app: ReturnType<typeof createApp>, path: string) =>
+  request(app)
+    .delete(path)
+    .set('Cookie', cookie)
+    .set('Origin', TEST_APP_ORIGIN)
+    .set('X-CSRF-Token', CSRF);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -316,6 +328,168 @@ describe('PUT .../exercises/:exerciseId: resultados del repositorio', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     planRepository.scoreExercise.mockRejectedValue(new Error('relation "training_logs" broke'));
     const response = await put(app, pathFor());
+    expect(response.status).toBe(500);
+    expect(response.body.error.code).toBe('INTERNAL_ERROR');
+    expect(JSON.stringify(response.body)).not.toContain('training_logs');
+  });
+});
+
+describe('DELETE .../exercises/:exerciseId: protecciones', () => {
+  it('sin sesión responde 401 y no toca el repositorio', async () => {
+    const { app, planRepository } = setup();
+    const response = await request(app).delete(pathFor()).set('Origin', TEST_APP_ORIGIN);
+    expect(response.status).toBe(401);
+    expect(planRepository.deleteScore).not.toHaveBeenCalled();
+  });
+
+  it('sin token CSRF o con uno incorrecto responde 403', async () => {
+    const { app, planRepository } = setup();
+    const base = () =>
+      request(app).delete(pathFor()).set('Cookie', cookie).set('Origin', TEST_APP_ORIGIN);
+    expect((await base()).status).toBe(403);
+    expect((await base().set('X-CSRF-Token', 'incorrecto')).status).toBe(403);
+    expect(planRepository.deleteScore).not.toHaveBeenCalled();
+  });
+
+  it('rechaza un Origin ajeno o ausente con 403 ORIGIN_NOT_ALLOWED', async () => {
+    const { app, planRepository } = setup();
+    const base = () =>
+      request(app).delete(pathFor()).set('Cookie', cookie).set('X-CSRF-Token', CSRF);
+    const foreign = await base().set('Origin', 'https://malo.example');
+    expect(foreign.status).toBe(403);
+    expect(foreign.body.error.code).toBe('ORIGIN_NOT_ALLOWED');
+    expect((await base()).status).toBe(403);
+    expect(planRepository.deleteScore).not.toHaveBeenCalled();
+  });
+
+  it('no exige cuerpo ni Content-Type JSON', async () => {
+    const { app } = setup();
+    expect((await del(app, pathFor())).status).toBe(204);
+  });
+
+  it('las respuestas no se guardan en cachés', async () => {
+    const { app } = setup();
+    expect((await del(app, pathFor())).headers['cache-control']).toMatch(/no-store/);
+  });
+});
+
+describe('DELETE .../exercises/:exerciseId: operación', () => {
+  it('responde 204 sin cuerpo y pasa al repositorio el usuario de la sesión y la ruta', async () => {
+    const { app, planRepository } = setup();
+    const response = await del(app, pathFor());
+    expect(response.status).toBe(204);
+    expect(response.text).toBe('');
+    expect(planRepository.deleteScore).toHaveBeenCalledWith(
+      USER.id,
+      PET_ID,
+      DATE,
+      'manana',
+      EXERCISE_ID,
+    );
+  });
+
+  it('no usa la puntuación ni el reemplazo del plan', async () => {
+    const { app, planRepository } = setup();
+    await del(app, pathFor());
+    expect(planRepository.scoreExercise).not.toHaveBeenCalled();
+    expect(planRepository.replacePlan).not.toHaveBeenCalled();
+  });
+});
+
+describe('DELETE .../exercises/:exerciseId: fechas (Europe/Madrid)', () => {
+  const at = (iso: string) => vi.useFakeTimers({ toFake: ['Date'], now: new Date(iso) });
+
+  it('admite hoy y hace 30 días', async () => {
+    at('2026-10-30T12:00:00Z');
+    const { app, planRepository } = setup();
+    expect((await del(app, pathFor('2026-10-30'))).status).toBe(204);
+    expect((await del(app, pathFor('2026-09-30'))).status).toBe(204);
+    expect(planRepository.deleteScore).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['hace 31 días', '2026-09-29', 'La fecha no puede ser anterior a 30 días'],
+    ['una fecha futura', '2026-10-31', 'La fecha no puede ser futura'],
+  ])('rechaza %s con 400 sin tocar el repositorio', async (_name, date, message) => {
+    at('2026-10-30T12:00:00Z');
+    const { app, planRepository } = setup();
+    const response = await del(app, pathFor(date));
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    expect(response.body.error.details).toEqual([{ path: 'date', message }]);
+    expect(planRepository.deleteScore).not.toHaveBeenCalled();
+  });
+
+  it('«hoy» es el de Madrid, no el UTC', async () => {
+    // 23:30 UTC del 30 de octubre: en Madrid ya es el 31.
+    at('2026-10-30T23:30:00Z');
+    const { app } = setup();
+    expect((await del(app, pathFor('2026-10-31'))).status).toBe(204);
+    expect((await del(app, pathFor('2026-11-01'))).status).toBe(400);
+    expect((await del(app, pathFor('2026-10-01'))).status).toBe(204);
+    expect((await del(app, pathFor('2026-09-30'))).status).toBe(400);
+  });
+
+  it.each(['2026-02-30', '2026-13-01', '30-10-2026', 'hoy'])(
+    'una fecha mal formada (%s) es 400',
+    async (date) => {
+      const { app, planRepository } = setup();
+      expect((await del(app, pathFor(date))).status).toBe(400);
+      expect(planRepository.deleteScore).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('DELETE .../exercises/:exerciseId: validación (400/404)', () => {
+  it('un turno desconocido es 400', async () => {
+    const { app, planRepository } = setup();
+    const response = await del(app, pathFor(DATE, 'madrugada'));
+    expect(response.status).toBe(400);
+    expect(planRepository.deleteScore).not.toHaveBeenCalled();
+  });
+
+  it('identificadores que no son UUID son 404, sin tocar el repositorio', async () => {
+    const { app, planRepository } = setup();
+    expect((await del(app, pathFor(DATE, 'manana', EXERCISE_ID, 'no-uuid'))).status).toBe(404);
+    expect((await del(app, pathFor(DATE, 'manana', 'no-uuid'))).status).toBe(404);
+    expect(planRepository.deleteScore).not.toHaveBeenCalled();
+  });
+});
+
+describe('DELETE .../exercises/:exerciseId: resultados del repositorio', () => {
+  const reply = async (result: DeleteScoreResult) => {
+    const { app, planRepository } = setup();
+    planRepository.deleteScore.mockResolvedValue(result);
+    return del(app, pathFor());
+  };
+
+  it.each([
+    ['pet_not_found', 'Mascota no encontrada'],
+    ['exercise_not_found', 'Ejercicio no encontrado'],
+    ['score_not_found', 'Puntuación no encontrada'],
+  ] as const)('%s es 404', async (reason, message) => {
+    const response = await reply({ removed: false, reason });
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ error: { code: 'NOT_FOUND', message } });
+  });
+
+  it('un turno desactivado es 409 SHIFT_DISABLED', async () => {
+    const response = await reply({ removed: false, reason: 'shift_disabled' });
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('SHIFT_DISABLED');
+  });
+
+  it('un ejercicio fuera del plan es 409 EXERCISE_NOT_IN_PLAN', async () => {
+    const response = await reply({ removed: false, reason: 'exercise_not_in_plan' });
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('EXERCISE_NOT_IN_PLAN');
+  });
+
+  it('un fallo del repositorio es un 500 genérico sin detalles internos', async () => {
+    const { app, planRepository } = setup();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    planRepository.deleteScore.mockRejectedValue(new Error('relation "training_logs" broke'));
+    const response = await del(app, pathFor());
     expect(response.status).toBe(500);
     expect(response.body.error.code).toBe('INTERNAL_ERROR');
     expect(JSON.stringify(response.body)).not.toContain('training_logs');

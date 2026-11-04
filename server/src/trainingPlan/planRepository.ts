@@ -48,6 +48,18 @@ export type ScoreExerciseResult =
         | 'exercise_not_in_plan';
     };
 
+export type DeleteScoreResult =
+  | { removed: true }
+  | {
+      removed: false;
+      reason:
+        | 'pet_not_found'
+        | 'exercise_not_found'
+        | 'shift_disabled'
+        | 'exercise_not_in_plan'
+        | 'score_not_found';
+    };
+
 export interface PlanRepository {
   // El plan de la mascota: los cuatro turnos (casa, manana, tarde y noche, en ese orden) con su estado, y
   // UNA sola lista de ejercicios comunes a los cuatro, por posición. null si la mascota no es del usuario
@@ -78,6 +90,18 @@ export interface PlanRepository {
     exerciseId: string,
     data: TrainingDayScoreData,
   ): Promise<ScoreExerciseResult>;
+  // Quita la puntuación de un ejercicio de la mascota en una fecha y un turno (YYYY-MM-DD ya validada,
+  // también su intervalo), con las mismas comprobaciones y el mismo orden que `scoreExercise`: mascota del
+  // usuario, ejercicio accesible, turno activo y ejercicio en el plan. Solo borra la fila de ESE turno:
+  // nunca otros turnos, otras fechas ni registros sin turno. Si no hay puntuación devuelve
+  // `score_not_found` sin escribir nada. No es el borrado libre del Historial (`trainingLogRepository.delete`).
+  deleteScore(
+    userId: string,
+    petId: string,
+    date: string,
+    shift: TrainingShift,
+    exerciseId: string,
+  ): Promise<DeleteScoreResult>;
 }
 
 // Columnas del ejercicio (con sus niveles) que devuelven las consultas del plan y de la vista diaria.
@@ -434,5 +458,53 @@ export const createPlanRepository = (pool: pg.Pool): PlanRepository => ({
       const row = stored.rows[0];
       if (!row) throw new Error('No se pudo leer la puntuación guardada');
       return { scored: true, trainingLog: { ...toTrainingLog(row), shift } };
+    }),
+
+  deleteScore: (userId, petId, date, shift, exerciseId) =>
+    withTransaction(pool, async (client): Promise<DeleteScoreResult> => {
+      // 1. Mismo bloqueo que scoreExercise: FOR SHARE de la mascota, que coincide con el FOR UPDATE de
+      //    replacePlan. Un cambio de plan en curso termina antes de seguir y la lectura siguiente ya ve el
+      //    plan DEFINITIVO (sentencia aparte, con su propia instantánea en READ COMMITTED).
+      const pet = await client.query(
+        'SELECT 1 FROM pets p WHERE p.id = $2 AND p.user_id = $1 FOR SHARE OF p',
+        [userId, petId],
+      );
+      if (pet.rowCount !== 1) return { removed: false, reason: 'pet_not_found' };
+
+      // 2. Estado actual con las mismas condiciones que scoreExercise (sin nivel, que aquí no existe).
+      const state = await client.query<{
+        exercise_ok: boolean;
+        enabled: boolean;
+        in_plan: boolean;
+      }>(
+        `SELECT EXISTS (
+                  SELECT 1 FROM exercises e
+                  WHERE e.id = $3 AND (e.user_id IS NULL OR e.user_id = $1)
+                ) AS exercise_ok,
+                COALESCE((SELECT ts.enabled FROM pet_training_shifts ts
+                          WHERE ts.pet_id = $2 AND ts.shift = $4), true) AS enabled,
+                EXISTS (
+                  SELECT 1 FROM pet_plan_items i
+                  WHERE i.pet_id = $2 AND i.user_id = $1 AND i.exercise_id = $3
+                ) AS in_plan`,
+        [userId, petId, exerciseId, shift],
+      );
+      const current = state.rows[0];
+      if (!current) throw new Error('No se pudo leer el estado del plan');
+      if (!current.exercise_ok) return { removed: false, reason: 'exercise_not_found' };
+      if (!current.enabled) return { removed: false, reason: 'shift_disabled' };
+      if (!current.in_plan) return { removed: false, reason: 'exercise_not_in_plan' };
+
+      // 3. Borra solo la puntuación de esa mascota, ejercicio, fecha y turno. La igualdad con el turno
+      //    excluye los registros sin turno (shift IS NULL) y los de otros turnos.
+      const removed = await client.query<{ id: string }>(
+        `DELETE FROM training_logs
+         WHERE user_id = $1 AND pet_id = $2 AND exercise_id = $3
+           AND trained_on = $4::date AND shift = $5
+         RETURNING id`,
+        [userId, petId, exerciseId, date, shift],
+      );
+      if (removed.rowCount === 0) return { removed: false, reason: 'score_not_found' };
+      return { removed: true };
     }),
 });
