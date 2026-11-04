@@ -35,9 +35,10 @@ const custom = (name = 'Mi ejercicio') => ({
 });
 
 // Pruebas contra PostgreSQL de pruebas (openTestPool exige una base *_test y comprueba
-// current_database() antes de escribir). Requiere la migración create-exercises aplicada en esa base
-// (npm run migrate:up:test). resetTestDatabase vacía todas las tablas, también el catálogo cargado por
-// la migración, así que cada prueba crea sus propios ejercicios globales de prueba.
+// current_database() antes de escribir, y la base debe llevar la marca de base desechable). Requiere la
+// migración create-exercises aplicada en esa base (`npm run test:int` la aplica al arrancar con
+// globalSetup, o `npm run migrate:up:test`). resetTestDatabase vacía todas las tablas, también el
+// catálogo cargado por la migración, así que cada prueba crea sus propios ejercicios globales de prueba.
 describe('catálogo de ejercicios con PostgreSQL de pruebas', () => {
   let pool: pg.Pool;
   let app: ReturnType<typeof createApp>;

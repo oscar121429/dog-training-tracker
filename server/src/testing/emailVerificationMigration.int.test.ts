@@ -197,42 +197,53 @@ describe('migración add-email-verification (PostgreSQL de pruebas)', () => {
       expect(stillVerified[0]?.email_verified_at).toBeInstanceOf(Date);
     });
 
-    it('con usuarios sin verificar y sin tokens SÍ se puede revertir (sin perder usuarios) y volver a aplicar', async () => {
-      await insertUser('ana@example.com', false);
-      try {
-        await revertWithLaterMigrations();
+    // Timeout explícito: estos dos tests encadenan varias reversiones y un "up" completo (cada migración
+    // tarda un par de segundos), muy por encima de los 5 s por defecto de Vitest. Si vencieran, el
+    // `finally` seguiría ejecutándose en segundo plano mientras empieza el test siguiente.
+    it(
+      'con usuarios sin verificar y sin tokens SÍ se puede revertir (sin perder usuarios) y volver a aplicar',
+      { timeout: 60_000 },
+      async () => {
+        await insertUser('ana@example.com', false);
+        try {
+          await revertWithLaterMigrations();
 
-        expect(await tokensTableExists()).toBe(false);
-        expect(await verifiedColumnExists()).toBe(false);
-        expect(await appliedMigrations()).not.toContain(MIGRATION);
-        // La tabla de usuarios y su contenido siguen ahí.
-        expect(await rows<{ email: string }>('SELECT email FROM users')).toEqual([
-          { email: 'ana@example.com' },
-        ]);
-      } finally {
-        // Deja la base de pruebas con la migración aplicada pase lo que pase.
-        await migrateTestDatabase('up', { quiet: true });
-      }
+          expect(await tokensTableExists()).toBe(false);
+          expect(await verifiedColumnExists()).toBe(false);
+          expect(await appliedMigrations()).not.toContain(MIGRATION);
+          // La tabla de usuarios y su contenido siguen ahí.
+          expect(await rows<{ email: string }>('SELECT email FROM users')).toEqual([
+            { email: 'ana@example.com' },
+          ]);
+        } finally {
+          // Deja la base de pruebas con la migración aplicada pase lo que pase.
+          await migrateTestDatabase('up', { quiet: true });
+        }
 
-      expect(await tokensTableExists()).toBe(true);
-      expect(await verifiedColumnExists()).toBe(true);
-      expect(await appliedMigrations()).toContain(MIGRATION);
-      // Tras volver a aplicar, el usuario existente queda sin verificar.
-      const after = await rows<{ email_verified_at: Date | null }>(
-        'SELECT email_verified_at FROM users',
-      );
-      expect(after[0]?.email_verified_at).toBeNull();
-    });
+        expect(await tokensTableExists()).toBe(true);
+        expect(await verifiedColumnExists()).toBe(true);
+        expect(await appliedMigrations()).toContain(MIGRATION);
+        // Tras volver a aplicar, el usuario existente queda sin verificar.
+        const after = await rows<{ email_verified_at: Date | null }>(
+          'SELECT email_verified_at FROM users',
+        );
+        expect(after[0]?.email_verified_at).toBeNull();
+      },
+    );
 
-    it('revertir con las tablas vacías no deja la base inconsistente: users y sessions siguen funcionando', async () => {
-      try {
-        await revertWithLaterMigrations();
-        const id = await insertUserWithoutVerificationColumn();
-        expect(id).toMatch(/^[0-9a-f-]{36}$/);
-      } finally {
-        await migrateTestDatabase('up', { quiet: true });
-      }
-    });
+    it(
+      'revertir con las tablas vacías no deja la base inconsistente: users y sessions siguen funcionando',
+      { timeout: 60_000 },
+      async () => {
+        try {
+          await revertWithLaterMigrations();
+          const id = await insertUserWithoutVerificationColumn();
+          expect(id).toMatch(/^[0-9a-f-]{36}$/);
+        } finally {
+          await migrateTestDatabase('up', { quiet: true });
+        }
+      },
+    );
   });
 
   // Con la columna ya eliminada (migración revertida) hay que insertar sin ella.

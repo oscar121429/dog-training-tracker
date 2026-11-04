@@ -26,9 +26,9 @@ interface TestUser {
 }
 
 // Pruebas contra PostgreSQL de pruebas (openTestPool exige una base *_test y comprueba
-// current_database() antes de escribir). Requieren la migración create-training-logs aplicada en esa
-// base: `npm run test:int` la aplica al arrancar (globalSetup), así que NO deben ejecutarse hasta que
-// la migración esté autorizada. Las sesiones de autenticación se insertan directamente.
+// current_database() antes de escribir, y la base debe llevar la marca de base desechable). Requieren las
+// migraciones aplicadas en esa base: `npm run test:int` las aplica al arrancar (globalSetup). Las
+// sesiones de autenticación se insertan directamente.
 describe('sesiones de entrenamiento con PostgreSQL de pruebas', () => {
   let pool: pg.Pool;
   let app: ReturnType<typeof createApp>;
