@@ -411,7 +411,7 @@ diaria por turnos» y `README.md`, «Migraciones»).
 | `GET /api/training-logs`        | 200 `{ trainingLogs, nextCursor }`; 400 parámetros; 404 filtro no accesible |
 | `GET /api/training-logs/:id`    | 200 `{ trainingLog }`; 404                                                  |
 | `PUT /api/training-logs/:id`    | 200 `{ trainingLog }`; 400; 404 (sesión, mascota o nivel no accesibles)     |
-| `DELETE /api/training-logs/:id` | 204; 404                                                                    |
+| `DELETE /api/training-logs/:id` | 204; 404 (borrado libre de cualquier registro propio; ver más abajo)        |
 
 Cuerpo de alta y edición: `{ petId, levelId, trainedOn, score, notes? }`. Respuesta: `{ id, petId,
 petName, exerciseId, exerciseName, levelId, difficulty, shift, trainedOn, score, notes, createdAt,
@@ -559,14 +559,16 @@ objetos de petición son estrictos (sin `userId`).
 ### API
 
 Todas exigen sesión (401) y devuelven el mismo 404 para una mascota inexistente o ajena. Las que cambian
-estado exigen además CSRF (403), JSON (415) y `Origin` exacto. El usuario sale siempre de la sesión.
+estado exigen además CSRF (403), JSON (415, salvo el `DELETE`, que no lleva cuerpo) y `Origin` exacto. El
+usuario sale siempre de la sesión.
 
-| Método y ruta                                                        | Resultado                                                                                       |
-| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `GET /api/pets/:petId/plan`                                          | 200 `{ plan }`; 404                                                                             |
-| `PUT /api/pets/:petId/plan`                                          | 200 `{ plan }`; 400 validación; 404 mascota o ejercicio no accesibles; 409 `PLAN_LIMIT_REACHED` |
-| `GET /api/pets/:petId/day?date=YYYY-MM-DD`                           | 200 `{ day }`; 400 fecha inválida; 404                                                          |
-| `PUT /api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId` | 200 `{ trainingLog }`; 400; 404; 409 `SHIFT_DISABLED` o `EXERCISE_NOT_IN_PLAN`                  |
+| Método y ruta                                                           | Resultado                                                                                       |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `GET /api/pets/:petId/plan`                                             | 200 `{ plan }`; 404                                                                             |
+| `PUT /api/pets/:petId/plan`                                             | 200 `{ plan }`; 400 validación; 404 mascota o ejercicio no accesibles; 409 `PLAN_LIMIT_REACHED` |
+| `GET /api/pets/:petId/day?date=YYYY-MM-DD`                              | 200 `{ day }`; 400 fecha inválida; 404                                                          |
+| `PUT /api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId`    | 200 `{ trainingLog }`; 400; 404; 409 `SHIFT_DISABLED` o `EXERCISE_NOT_IN_PLAN`                  |
+| `DELETE /api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId` | 204; 400; 404; 409 `SHIFT_DISABLED` o `EXERCISE_NOT_IN_PLAN`                                    |
 
 - **`PUT …/plan`** reemplaza el plan completo en una transacción: bloquea la fila de la mascota
   (`FOR UPDATE`), comprueba con `FOR KEY SHARE` que cada ejercicio es predefinido o propio, actualiza el
@@ -597,10 +599,31 @@ estado exigen además CSRF (403), JSON (415) y `Origin` exacto. El usuario sale 
   ejercicio fuera del plan (409 `EXERCISE_NOT_IN_PLAN`). Toma `FOR SHARE` sobre la fila de la mascota,
   que coincide con el `FOR UPDATE` de `PUT …/plan`: un cambio de plan en curso termina antes de puntuar
   y la puntuación ve siempre el plan definitivo.
+- **`DELETE …/shifts/:shift/exercises/:exerciseId`** quita la puntuación de un ejercicio en un turno y fecha
+  (es el borrado de «Entrenar») con las **mismas reglas que el `PUT`**, salvo lo que depende del cuerpo (no
+  hay nivel ni JSON). Orden de las comprobaciones: sesión (401), CSRF (403), ruta (400 para fecha o turno mal
+  formados; un `petId` o `exerciseId` mal formado es 404), intervalo de fechas de hoy a hace 30 días (400,
+  con el mismo mensaje que el `PUT`) y, ya con la base de datos y en una sola transacción: mascota (404),
+  ejercicio accesible (404), turno desactivado (409 `SHIFT_DISABLED`, que se informa antes que un ejercicio
+  fuera del plan), ejercicio fuera del plan (409 `EXERCISE_NOT_IN_PLAN`) y, por último, puntuación
+  inexistente en ese turno y fecha (404 «Puntuación no encontrada»). Toma el mismo `FOR SHARE` sobre la fila
+  de la mascota que el `PUT` (coincide con el `FOR UPDATE` de `PUT …/plan`). Responde 204 sin cuerpo.
+  Implementado en `planRepository.deleteScore` (resultado `{ removed: true }` o `{ removed: false, reason }`
+  con `pet_not_found`, `exercise_not_found`, `shift_disabled`, `exercise_not_in_plan` o `score_not_found`).
+  El `DELETE` solo borra la fila de **esa mascota, ejercicio, fecha y turno** (`shift = $5`, igualdad
+  estricta): nunca otros turnos, otras fechas ni registros sin turno, y no toca el plan ni los turnos.
+- **Borrado en «Entrenar» y en el Historial, dos rutas distintas**: «Quitar puntuación» de «Entrenar» usa
+  este `DELETE` específico (cliente: `removeScore` en `services/day.ts`), de modo que el servidor aplica la
+  regla de turno activo, ejercicio en el plan y fechas, y ya no depende solo de la interfaz. El **Historial
+  conserva `DELETE /api/training-logs/:id`**, que es deliberadamente **libre**: borra cualquier registro
+  propio (con o sin turno), **independientemente de su fecha, de que el turno esté activo o de que el
+  ejercicio siga en el plan**; solo exige que el registro sea de la persona autenticada (404 si no, igual
+  que si no existe). Es decisión del proyecto: permite limpiar puntuaciones antiguas o de ejercicios
+  retirados, en coherencia con que esos registros se puedan editar desde el Historial.
 - **Historial y ejercicios retirados**: las puntuaciones de un ejercicio que ya no está en el plan no se
-  pueden crear desde la puntuación diaria, pero se conservan y se pueden editar desde el Historial
-  (`PUT /api/training-logs/:id`), que mantiene sus reglas (en un registro con turno solo se cambian nivel,
-  puntuación y observaciones).
+  pueden crear ni quitar desde «Entrenar», pero se conservan y se pueden editar y eliminar desde el
+  Historial (`PUT` y `DELETE /api/training-logs/:id`). Las sesiones con turno mantienen sus reglas de
+  edición (solo se cambian nivel, puntuación y observaciones).
 
 ### Editor del plan (cliente)
 
@@ -675,7 +698,11 @@ la ficha de la mascota. No hay mascota activa persistente: la mascota y la fecha
 - **Fechas** (`lib/trainingDate.ts`, sobre las utilidades de `shared/src/trainingDates.ts`): todo se
   calcula en `Europe/Madrid` a partir de un instante recibido por parámetro, nunca con la zona del
   navegador. `resolveRouteDate` decide qué se muestra: sin fecha, hoy; fecha de hoy a 30 días atrás, esa
-  fecha; cualquier otra (inválida, futura o anterior) se sustituye por hoy con `replace`. El turno inicial
+  fecha; cualquier otra (inválida, futura o anterior) se sustituye por hoy con `replace`. El instante de
+  referencia (la hora del navegador, leída con `new Date()`) **se renueva al cambiar de mascota, al cambiar
+  de fecha y al pulsar «Recargar el día»**; entre esos sucesos se mantiene, aunque pase la medianoche. Las
+  dos primeras renovaciones vuelven a resolver la fecha de la ruta; la recarga solo recalcula qué fechas
+  son editables y los límites del navegador de fechas, sin cambiar la fecha mostrada. El turno inicial
   (`initialShift`) es el del momento si se ve hoy (mañana 06:00–12:00, tarde 12:00–20:00, noche
   20:00–06:00, con el límite inicial incluido) y Casa en otros días; Casa nunca se elige por la hora.
 - **Borradores** (`lib/trainingDayEdit.ts`, funciones puras e inmutables): el estado es el día de la API
@@ -706,10 +733,19 @@ la ficha de la mascota. No hay mascota activa persistente: la mascota y la fecha
   `SHIFT_DISABLED` / `EXERCISE_NOT_IN_PLAN` (ofrecen «Recargar el día», que conserva los borradores que
   siguen siendo editables y avisa de los que descarta) y error de red (reintento).
 - **Quitar una puntuación**: solo en ejercicios del plan de turnos activos, con confirmación
-  (`deleteTrainingLog`, `DELETE /api/training-logs/:id`). Si tiene éxito se aplica `applyDeletedLog` y se
-  vuelve a pedir el día para recuperar el nivel sugerido, aplicándolo con `reloadDay` sobre el estado
-  actual (sin pisar borradores). Si falla el borrado se conserva el registro; si falla solo la recarga,
-  la puntuación sigue quitada y se avisa con una recarga manual. El foco pasa al contenedor de la tarjeta al
+  (`removeScore` de `services/day.ts`, que llama a `DELETE /api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId`
+  con la mascota, la fecha, el turno y el ejercicio de la tarjeta; ya no se usa `deleteTrainingLog`, que
+  queda para el Historial). Si tiene éxito se aplica `applyDeletedLog` y se vuelve a pedir el día para
+  recuperar el nivel sugerido, aplicándolo con `reloadDay` sobre el estado actual (sin pisar borradores).
+  Si falla el borrado se conserva el registro; si falla solo la recarga, la puntuación sigue quitada y se
+  avisa con una recarga manual. Errores: 404 (el registro o la mascota ya no están disponibles), 409
+  `SHIFT_DISABLED` / `EXERCISE_NOT_IN_PLAN` y **400 por fecha fuera del intervalo** (hoy a 30 días atrás;
+  p. ej. tras pasar la medianoche con la pantalla abierta): los tres con mensaje propio, que no invita a
+  reintentar, y la opción «Recargar el día»; 401/403 con el mensaje neutral; cualquier otro, mensaje
+  genérico con reintento. **«Recargar el día» renueva el instante de referencia de Madrid** (sin navegar
+  ni cambiar la fecha mostrada) y recalcula si la fecha sigue siendo editable: si ya no lo es, todas las
+  tarjetas pasan a solo lectura con un aviso, se descartan los borradores (ya no se pueden guardar) y se
+  conservan los registros guardados; si lo sigue siendo, se conservan los borradores editables. El foco pasa al contenedor de la tarjeta al
   confirmar y termina en el selector de nivel (o en «Quitar puntuación» si falló).
 - **Protección de cambios sin guardar**: `useUnsavedChangesGuard` admite un solo registro, así que la
   pantalla agrupa los borradores editables de todas las tarjetas y las operaciones en curso en un único
@@ -723,16 +759,28 @@ la ficha de la mascota. No hay mascota activa persistente: la mascota y la fecha
 
 Limitaciones: los controles de una tarjeta se bloquean mientras se guarda o se quita (comportamiento de
 `ExerciseScoreCard`); el estado resiste cambios posteriores al envío, pero la interfaz no los permite.
-El DELETE de registros no comprueba turno ni fecha en el servidor. Está probado con tests en jsdom y, además,
-verificado a mano en un navegador real (ver «Verificación manual (E8)»); no consta verificación con lectores
-de pantalla (ver «Pendiente»).
+Está probado con tests en jsdom y, además, verificado a mano en un navegador real (ver «Verificación manual
+(E8)»); esa verificación manual del 4 de noviembre de 2026 es **anterior** al `DELETE` específico de
+«Quitar puntuación», que solo tiene tests unitarios (ver «Pendiente»). No consta verificación con lectores
+de pantalla.
+
+**Limitación: reloj del navegador y del servidor.** El cliente decide qué fechas son editables con la hora
+del navegador (en `Europe/Madrid`), mientras que el servidor valida con la suya. Si ambos relojes difieren
+(por ejemplo, un equipo con la hora mal ajustada), una fecha que el cliente considera editable puede ser
+rechazada por el servidor con un 400 en el guardado o al quitar una puntuación. En ese caso se muestra el
+aviso de fecha no disponible, pero «Recargar el día» no lo resuelve, porque recalcula con el mismo reloj del
+navegador: el cliente seguiría ofreciendo la operación y el servidor volvería a rechazarla. No hay
+sincronización de relojes ni temporizador que renueve la referencia por su cuenta (solo se renueva en los
+tres sucesos indicados en «Fechas»); es una limitación conocida y aceptada, no un defecto de la validación,
+que siempre se repite en el servidor.
 
 ### Pruebas
 
 - **Unitarias** (`npm test`): contratos de `shared`, rutas con repositorio simulado
-  (`plan.test.ts`, `day.test.ts`, `dayScore.test.ts`), SQL del repositorio con base simulada
-  (`planRepository.test.ts`, `planRepositoryScore.test.ts`, que comprueban que no se usa la columna
-  `shift` en `pet_plan_items`), migraciones leyendo el SQL (`unifyPlanMigration.test.ts`) y los servicios y
+  (`plan.test.ts`, `day.test.ts`, `dayScore.test.ts`, que cubre también el `DELETE` específico), SQL del
+  repositorio con base simulada (`planRepository.test.ts`, `planRepositoryScore.test.ts`,
+  `planRepositoryDeleteScore.test.ts`, que comprueban que no se usa la columna `shift` en
+  `pet_plan_items`), migraciones leyendo el SQL (`unifyPlanMigration.test.ts`) y los servicios y
   componentes del cliente.
 - **Integración** (`npm run test:int`, solo contra `dogapp_test`): `planRepository.int.test.ts`,
   `dayScore.int.test.ts` y `unifyPlanMigration.int.test.ts`. Cubren, entre otros, los cuatro turnos con los
@@ -773,8 +821,11 @@ comprobación manual.
 - El bundle del cliente supera los 500 kB de los que avisa Vite (558 kB el 4 de noviembre de 2026).
 - Ajustar los textos de borrado de mascota (también se elimina su plan) y de ejercicio (sale de los
   planes); hoy no los mencionan.
-- `DELETE /api/training-logs/:id` no valida turno activo ni intervalo de fechas (solo lo hace la
-  interfaz); decidir si se endurece en el servidor.
+- Tests de integración (contra PostgreSQL de pruebas) de `planRepository.deleteScore` y de la ruta
+  `DELETE …/shifts/:shift/exercises/:exerciseId`: **no están escritos ni se han ejecutado**; hoy solo hay
+  tests unitarios (base simulada y rutas con repositorio simulado).
+- Verificar a mano en un navegador real «Quitar puntuación» con el `DELETE` específico: no consta que se
+  haya hecho.
 - `apiCall` agrupa 401 y 403 como «sin sesión»; «Entrenar» muestra un mensaje neutral para ambos.
 - **[PROPUESTA]** Filtrar solo los registros «Sin turno» (hoy solo se ven al listar sin filtro de turno).
   No es un requisito acordado.

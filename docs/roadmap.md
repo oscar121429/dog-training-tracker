@@ -366,6 +366,12 @@ se pueda puntuar cada ejercicio de forma independiente en cada turno.
    tiene una entrada «Entrenar» (también hay un acceso desde la ficha de cada mascota).
 10. **Errores**: HTTP 409 con `SHIFT_DISABLED`, `EXERCISE_NOT_IN_PLAN` y `PLAN_LIMIT_REACHED`. No se añade
     el evento de seguridad `plan_limit_reached`.
+11. **Dos borrados con reglas distintas** (decidido tras la verificación manual E8): «Quitar puntuación» de
+    «Entrenar» usa un `DELETE` específico
+    (`/api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId`) que aplica las mismas reglas que el
+    `PUT` de puntuaciones (turno activo, ejercicio en el plan, hoy a hace 30 días). El Historial conserva
+    `DELETE /api/training-logs/:id`, que sigue siendo **libre**: permite eliminar cualquier registro propio,
+    independientemente de su fecha, de su turno o de que el ejercicio siga en el plan.
 
 **Avance** (detalle técnico en `docs/architecture.md`, «Planificación diaria por turnos»)
 
@@ -398,6 +404,14 @@ Hecho:
       `PUT /api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId`: rechaza turnos desactivados
       (`SHIFT_DISABLED`) y ejercicios fuera del plan (`EXERCISE_NOT_IN_PLAN`), sin tocar las puntuaciones
       de otros turnos, y conserva las reglas de fechas (hoy a hace 30 días) y de concurrencia.
+- [x] **Borrado de puntuaciones en «Entrenar»**:
+      `DELETE /api/pets/:petId/day/:date/shifts/:shift/exercises/:exerciseId` (204 sin cuerpo), con las
+      mismas comprobaciones y el mismo orden que el `PUT` salvo lo que depende del cuerpo: sesión, CSRF, ruta,
+      fechas (hoy a hace 30 días), mascota (404), ejercicio (404), turno activo (409 `SHIFT_DISABLED`),
+      ejercicio en el plan (409 `EXERCISE_NOT_IN_PLAN`) y existencia de la puntuación (404). Solo borra la
+      puntuación de ese turno, fecha y ejercicio. «Entrenar» lo usa (`removeScore` en `services/day.ts`); el
+      Historial conserva el borrado libre `DELETE /api/training-logs/:id`. Con tests unitarios; ver los
+      pendientes de integración y de verificación manual más abajo.
 - [x] Cliente: servicios `services/plan.ts` y `services/day.ts`, componentes `ScoreInput` y `ShiftBadge`,
       filtro y etiqueta de turno en Historial y edición de registros con turno con los campos
       inmutables bloqueados. `services/plan.ts` lo usa el editor del plan y `services/day.ts`, la pantalla
@@ -426,8 +440,8 @@ Hecho:
     separado; el nivel inicial es el del registro, si no el sugerido, si no hay que elegirlo.
   - Turnos desactivados y ejercicios retirados del plan, en solo lectura; registros sin turno en una
     sección aparte.
-  - «Quitar puntuación» con confirmación (solo en turnos activos), seguido de una recarga del día para
-    recuperar el nivel sugerido.
+  - «Quitar puntuación» con confirmación (solo en turnos activos), mediante el `DELETE` específico de
+    «Entrenar», seguido de una recarga del día para recuperar el nivel sugerido.
   - Protección de cambios sin guardar (cambio de fecha o de mascota, enlaces, Atrás/Adelante, cierre de
     sesión y guardados en curso) y una única región de anuncios para lectores de pantalla.
 - [x] Pruebas: unitarias e integración de plan, vista diaria, puntuación y migración. **Última validación
@@ -472,9 +486,11 @@ Pendiente (mejoras y decisiones, no implementado):
 
 - [ ] **Verificación con lectores de pantalla** (NVDA, Narrador) y con zoom: sin constancia de que se haya
       realizado.
-- [ ] `DELETE /api/training-logs/:id` no comprueba que el turno esté activo ni que la fecha esté en el
-      intervalo de 30 días: esas reglas las aplica solo la interfaz de «Entrenar». Endurecerlo exigiría
-      un cambio de backend (sin decidir).
+- [ ] **Tests de integración** (PostgreSQL de pruebas) de `planRepository.deleteScore` y de la ruta
+      `DELETE …/shifts/:shift/exercises/:exerciseId`: no están escritos ni se han ejecutado; solo hay tests
+      unitarios.
+- [ ] **Verificación manual** en un navegador real de «Quitar puntuación» con el `DELETE` específico: la
+      verificación E8 del 4 de noviembre de 2026 es anterior a este cambio y no consta que se haya repetido.
 - [ ] El cliente no distingue 401 de 403 (`apiCall` los agrupa), así que «Entrenar» muestra el mismo mensaje
       neutral para ambos.
 - [ ] El bundle del cliente supera los 500 kB de los que avisa Vite (558 kB, 158 kB comprimido, en el
