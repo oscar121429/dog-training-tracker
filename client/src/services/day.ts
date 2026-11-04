@@ -56,3 +56,23 @@ export const scoreExercise = (
       },
     },
   );
+
+// Quita la puntuación de un ejercicio de la mascota en una fecha y un turno (el borrado de «Entrenar»; el
+// del Historial es `deleteTrainingLog`). Aplica las mismas reglas que `scoreExercise`: 404 si la mascota,
+// el ejercicio o la puntuación no existen; 409 `SHIFT_DISABLED` o `EXERCISE_NOT_IN_PLAN`; 400 si la fecha
+// queda fuera de hoy a 30 días atrás. Responde 204 sin cuerpo (`data` es `null`).
+export const removeScore = (
+  csrfToken: string,
+  params: Pick<TrainingDayScoreParams, 'petId' | 'date' | 'shift' | 'exerciseId'>,
+): Promise<ApiOutcome<null, ScoreExerciseConflict>> =>
+  apiCall(
+    'DELETE',
+    `${petPath(params.petId)}/day/${encodeURIComponent(params.date)}/shifts/${encodeURIComponent(
+      params.shift,
+    )}/exercises/${encodeURIComponent(params.exerciseId)}`,
+    {
+      csrfToken,
+      conflictCodes: [API_ERROR_CODES.shiftDisabled, API_ERROR_CODES.exerciseNotInPlan],
+      parse: () => null,
+    },
+  );

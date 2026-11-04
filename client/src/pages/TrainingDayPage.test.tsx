@@ -1218,16 +1218,11 @@ describe('TrainingDayPage: respuestas obsoletas', () => {
 
 describe('TrainingDayPage: quitar puntuaciones', () => {
   type DayOutcome = Awaited<ReturnType<typeof dayService.getDay>>;
-  type DeleteOutcome = Awaited<ReturnType<typeof trainingLogsService.deleteTrainingLog>>;
+  type DeleteOutcome = Awaited<ReturnType<typeof dayService.removeScore>>;
 
   const L1 = SENTADO.levels[1]!.id;
-  // El mismo día en todas las cargas, para conocer los identificadores de sus registros.
   let DAY: TrainingDay;
   let FRESH: TrainingDay;
-  const mananaSentado = (day: TrainingDay) =>
-    day.shifts
-      .find((s) => s.shift === 'manana')!
-      .entries.find((e) => e.exercise.id === SENTADO.id)!;
 
   beforeEach(() => {
     DAY = dayOf(TODAY);
@@ -1248,7 +1243,7 @@ describe('TrainingDayPage: quitar puntuaciones', () => {
     // Primera carga: el día con el registro. Cargas posteriores: el día sin él.
     let loads = 0;
     days.getDay.mockImplementation(async () => ok(++loads === 1 ? DAY : FRESH));
-    trainingLogs.deleteTrainingLog.mockResolvedValue(ok(null));
+    days.removeScore.mockResolvedValue(ok(null));
   });
 
   const goManana = () => fireEvent.click(tab(/^Mañana/));
@@ -1281,9 +1276,9 @@ describe('TrainingDayPage: quitar puntuaciones', () => {
     expect(
       within(card('Sentado')).getByRole('group', { name: /¿Quitar la puntuación/ }),
     ).toBeTruthy();
-    expect(trainingLogs.deleteTrainingLog).not.toHaveBeenCalled();
+    expect(days.removeScore).not.toHaveBeenCalled();
     fireEvent.click(within(card('Sentado')).getByRole('button', { name: 'Cancelar' }));
-    expect(trainingLogs.deleteTrainingLog).not.toHaveBeenCalled();
+    expect(days.removeScore).not.toHaveBeenCalled();
     expect(scoreChecked('Sentado', 3)).toBe(true);
     expect(document.activeElement).toBe(removeButton('Sentado'));
   });
@@ -1292,11 +1287,16 @@ describe('TrainingDayPage: quitar puntuaciones', () => {
     await renderLoaded();
     await quitar();
     await vi.waitFor(() => expect(levelSelect('Sentado').value).toBe(L1));
-    expect(trainingLogs.deleteTrainingLog).toHaveBeenCalledTimes(1);
-    expect(trainingLogs.deleteTrainingLog).toHaveBeenCalledWith(
-      SESSION.csrfToken,
-      mananaSentado(DAY).log!.id,
-    );
+    expect(days.removeScore).toHaveBeenCalledTimes(1);
+    // Mascota, fecha, turno y ejercicio van en la ruta; el id del registro ya no interviene.
+    expect(days.removeScore).toHaveBeenCalledWith(SESSION.csrfToken, {
+      petId: PET.id,
+      date: TODAY,
+      shift: 'manana',
+      exerciseId: SENTADO.id,
+    });
+    // El borrado libre del Historial no se usa desde «Entrenar».
+    expect(trainingLogs.deleteTrainingLog).not.toHaveBeenCalled();
     expect(within(card('Sentado')).getByText('Sin puntuar')).toBeTruthy();
     for (const score of [0, 1, 2, 3, 4]) expect(scoreChecked('Sentado', score)).toBe(false);
     expect(notesBox('Sentado').value).toBe('');
@@ -1319,14 +1319,14 @@ describe('TrainingDayPage: quitar puntuaciones', () => {
 
   it('un doble clic en la confirmación envía una sola petición', async () => {
     const pending = deferred<DeleteOutcome>();
-    trainingLogs.deleteTrainingLog.mockReturnValue(pending.promise);
+    days.removeScore.mockReturnValue(pending.promise);
     await renderLoaded();
     goManana();
     fireEvent.click(removeButton('Sentado'));
     const confirm = confirmButton('Sentado');
     fireEvent.click(confirm);
     fireEvent.click(confirm);
-    expect(trainingLogs.deleteTrainingLog).toHaveBeenCalledTimes(1);
+    expect(days.removeScore).toHaveBeenCalledTimes(1);
     expect(removeButton('Sentado').textContent).toBe('Quitando…');
     expect(removeButton('Sentado').disabled).toBe(true);
     fireEvent.click(removeButton('Sentado'));
@@ -1335,11 +1335,11 @@ describe('TrainingDayPage: quitar puntuaciones', () => {
       pending.resolve(ok(null));
     });
     await vi.waitFor(() => expect(days.getDay).toHaveBeenCalledTimes(2));
-    expect(trainingLogs.deleteTrainingLog).toHaveBeenCalledTimes(1);
+    expect(days.removeScore).toHaveBeenCalledTimes(1);
   });
 
   it('si falla conserva el registro y el borrador, y se puede reintentar', async () => {
-    trainingLogs.deleteTrainingLog.mockResolvedValueOnce({ kind: 'error' });
+    days.removeScore.mockResolvedValueOnce({ kind: 'error' });
     await renderLoaded();
     goManana();
     fireEvent.click(within(card('Sentado')).getByRole('radio', { name: /^1 —/ })); // borrador
@@ -1356,7 +1356,7 @@ describe('TrainingDayPage: quitar puntuaciones', () => {
     fireEvent.click(removeButton('Sentado'));
     fireEvent.click(confirmButton('Sentado'));
     await vi.waitFor(() => expect(days.getDay).toHaveBeenCalledTimes(2));
-    expect(trainingLogs.deleteTrainingLog).toHaveBeenCalledTimes(2);
+    expect(days.removeScore).toHaveBeenCalledTimes(2);
     expect(within(card('Sentado')).queryByRole('alert')).toBeNull();
     expect(within(card('Sentado')).getByText('Sin puntuar')).toBeTruthy();
   });
@@ -1373,7 +1373,7 @@ describe('TrainingDayPage: quitar puntuaciones', () => {
   });
 
   it('401/403 al quitar: mensaje neutral, vuelve a comprobar la sesión y conserva el registro', async () => {
-    trainingLogs.deleteTrainingLog.mockResolvedValueOnce({ kind: 'unauthenticated' });
+    days.removeScore.mockResolvedValueOnce({ kind: 'unauthenticated' });
     await renderLoaded();
     const calls = auth.fetchSession.mock.calls.length;
     await quitar();
@@ -1385,12 +1385,61 @@ describe('TrainingDayPage: quitar puntuaciones', () => {
     expect(scoreChecked('Sentado', 3)).toBe(true);
   });
 
-  it('404 al quitar: explica que el registro ya no existe y ofrece recargar el día', async () => {
-    trainingLogs.deleteTrainingLog.mockResolvedValueOnce({ kind: 'not_found' });
+  it('404 al quitar: explica que el registro o la mascota ya no están disponibles y ofrece recargar el día', async () => {
+    days.removeScore.mockResolvedValueOnce({ kind: 'not_found' });
     await renderLoaded();
     await quitar();
     expect(await within(card('Sentado')).findByRole('alert')).toBeTruthy();
-    expect(within(card('Sentado')).getByRole('alert').textContent).toMatch(/ya no existe/);
+    expect(within(card('Sentado')).getByRole('alert').textContent).toMatch(
+      /o la mascota ya no están disponibles/,
+    );
+    expect(screen.getByRole('button', { name: 'Recargar el día' })).toBeTruthy();
+    expect(scoreChecked('Sentado', 3)).toBe(true);
+  });
+
+  it('400 de fecha al quitar: avisa de que la fecha ya no está disponible, no invita a reintentar y ofrece recargar', async () => {
+    days.removeScore.mockResolvedValueOnce({
+      kind: 'validation',
+      fieldErrors: { date: 'La fecha no puede ser anterior a 30 días' },
+    });
+    await renderLoaded();
+    await quitar();
+    expect(await within(card('Sentado')).findByRole('alert')).toBeTruthy();
+    const text = within(card('Sentado')).getByRole('alert').textContent ?? '';
+    expect(text).toMatch(/fecha de «Sentado» ya no está disponible/);
+    expect(text).toMatch(/30 días anteriores/);
+    expect(text).toMatch(/No se ha quitado la puntuación/);
+    // No es el mensaje genérico de reintento, que seguiría fallando.
+    expect(text).not.toMatch(/inténtalo de nuevo/i);
+    expect(screen.getByRole('button', { name: 'Recargar el día' })).toBeTruthy();
+    // El registro se conserva y no se recarga el día por su cuenta.
+    expect(scoreChecked('Sentado', 3)).toBe(true);
+    expect(days.getDay).toHaveBeenCalledTimes(1);
+    expect(days.removeScore).toHaveBeenCalledTimes(1);
+  });
+
+  it('409 SHIFT_DISABLED al quitar: avisa de que el turno se desactivó, conserva el registro y ofrece recargar', async () => {
+    days.removeScore.mockResolvedValueOnce({ kind: 'conflict_code', code: 'SHIFT_DISABLED' });
+    await renderLoaded();
+    await quitar();
+    expect(await within(card('Sentado')).findByRole('alert')).toBeTruthy();
+    expect(within(card('Sentado')).getByRole('alert').textContent).toMatch(
+      /turno se ha desactivado/,
+    );
+    expect(screen.getByRole('button', { name: 'Recargar el día' })).toBeTruthy();
+    expect(scoreChecked('Sentado', 3)).toBe(true);
+    // No se recarga el día por su cuenta: solo la carga inicial.
+    expect(days.getDay).toHaveBeenCalledTimes(1);
+  });
+
+  it('409 EXERCISE_NOT_IN_PLAN al quitar: avisa de que el ejercicio ya no está en el plan y ofrece recargar', async () => {
+    days.removeScore.mockResolvedValueOnce({ kind: 'conflict_code', code: 'EXERCISE_NOT_IN_PLAN' });
+    await renderLoaded();
+    await quitar();
+    expect(await within(card('Sentado')).findByRole('alert')).toBeTruthy();
+    expect(within(card('Sentado')).getByRole('alert').textContent).toMatch(
+      /ya no está en el plan de este turno/,
+    );
     expect(screen.getByRole('button', { name: 'Recargar el día' })).toBeTruthy();
     expect(scoreChecked('Sentado', 3)).toBe(true);
   });
@@ -1535,7 +1584,7 @@ describe('TrainingDayPage: quitar puntuaciones', () => {
   it('si se desmonta con el borrado pendiente, no recarga ni da errores', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const pending = deferred<DeleteOutcome>();
-    trainingLogs.deleteTrainingLog.mockReturnValue(pending.promise);
+    days.removeScore.mockReturnValue(pending.promise);
     const { unmount } = await renderLoaded();
     await quitar();
     unmount();
@@ -1564,7 +1613,7 @@ describe('TrainingDayPage: quitar puntuaciones', () => {
 
   it('un borrado en curso protege la salida con su propio aviso', async () => {
     const pending = deferred<DeleteOutcome>();
-    trainingLogs.deleteTrainingLog.mockReturnValue(pending.promise);
+    days.removeScore.mockReturnValue(pending.promise);
     const { router } = await renderLoaded();
     await quitar();
     fireEvent.click(screen.getByRole('button', { name: /^Día anterior/ }));
@@ -1587,12 +1636,12 @@ describe('TrainingDayPage: foco al quitar una puntuación', () => {
     within(card('Sentado')).getByRole('button', { name: 'Sí, quitar puntuación' });
 
   beforeEach(() => {
-    trainingLogs.deleteTrainingLog.mockResolvedValue(ok(null));
+    days.removeScore.mockResolvedValue(ok(null));
   });
 
   it('al confirmar, el foco pasa a la tarjeta (nunca se pierde en el documento)', async () => {
-    const pending = deferred<Awaited<ReturnType<typeof trainingLogsService.deleteTrainingLog>>>();
-    trainingLogs.deleteTrainingLog.mockReturnValue(pending.promise);
+    const pending = deferred<Awaited<ReturnType<typeof dayService.removeScore>>>();
+    days.removeScore.mockReturnValue(pending.promise);
     await renderLoaded();
     goManana();
     fireEvent.click(removeButton());
@@ -1622,7 +1671,7 @@ describe('TrainingDayPage: foco al quitar una puntuación', () => {
   });
 
   it('si falla, el foco vuelve al botón «Quitar puntuación»', async () => {
-    trainingLogs.deleteTrainingLog.mockResolvedValue({ kind: 'error' });
+    days.removeScore.mockResolvedValue({ kind: 'error' });
     await renderLoaded();
     goManana();
     fireEvent.click(removeButton());
@@ -1632,8 +1681,8 @@ describe('TrainingDayPage: foco al quitar una puntuación', () => {
   });
 
   it('no roba el foco si la persona ya lo ha movido a otro sitio', async () => {
-    const pending = deferred<Awaited<ReturnType<typeof trainingLogsService.deleteTrainingLog>>>();
-    trainingLogs.deleteTrainingLog.mockReturnValue(pending.promise);
+    const pending = deferred<Awaited<ReturnType<typeof dayService.removeScore>>>();
+    days.removeScore.mockReturnValue(pending.promise);
     await renderLoaded();
     goManana();
     fireEvent.click(removeButton());
@@ -1653,7 +1702,7 @@ describe('TrainingDayPage: quitar solo donde corresponde', () => {
     await renderLoaded();
     fireEvent.click(tab(/^Noche/));
     expect(within(panel()).queryByRole('button', { name: /Quitar/ })).toBeNull();
-    expect(trainingLogs.deleteTrainingLog).not.toHaveBeenCalled();
+    expect(days.removeScore).not.toHaveBeenCalled();
   });
 
   it('un ejercicio retirado con registro no ofrece quitar', async () => {
@@ -1695,7 +1744,7 @@ describe('TrainingDayPage: mensajes sin duplicar', () => {
   });
 
   it('un error al quitar se anuncia solo por la alerta de la tarjeta', async () => {
-    trainingLogs.deleteTrainingLog.mockResolvedValueOnce({ kind: 'error' });
+    days.removeScore.mockResolvedValueOnce({ kind: 'error' });
     await renderLoaded();
     fireEvent.click(tab(/^Mañana/));
     fireEvent.click(
@@ -1730,5 +1779,127 @@ describe('TrainingDayPage: mensajes sin duplicar', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Día anterior/ }));
     await screen.findByRole('alertdialog');
     expect(document.querySelectorAll('[aria-live]')).toHaveLength(1);
+  });
+});
+
+describe('TrainingDayPage: cambio de día y «Recargar el día»', () => {
+  // 2026-10-05 es el límite antiguo del intervalo cuando hoy es el 4 de noviembre (12:00 en Madrid).
+  const OLDEST = '2026-10-05';
+  const NEXT_DAY = new Date('2026-11-05T11:00:00Z');
+  const dateOutOfRange = {
+    kind: 'validation',
+    fieldErrors: { date: 'La fecha no puede ser anterior a 30 días' },
+  } as const;
+
+  const removeSentadoDeManana = () => {
+    fireEvent.click(tab(/^Mañana/));
+    fireEvent.click(
+      within(card('Sentado')).getByRole('button', { name: 'Quitar puntuación de Sentado' }),
+    );
+    fireEvent.click(within(card('Sentado')).getByRole('button', { name: 'Sí, quitar puntuación' }));
+  };
+
+  it('tras pasar la medianoche, «Recargar el día» deja en solo lectura una fecha que ya está fuera del intervalo', async () => {
+    days.removeScore.mockResolvedValueOnce(dateOutOfRange);
+    const { router } = await renderLoaded(pathOf(PET.id, OLDEST));
+
+    // Un borrador en la tarde y la puntuación guardada de la mañana.
+    fireEvent.click(tab(/^Tarde/));
+    fillCard('Quieto', QUIETO, 2, 'Borrador');
+    vi.setSystemTime(NEXT_DAY); // pasa la medianoche con la pantalla abierta
+    // La pantalla no cambia sola: sigue ofreciendo las acciones hasta que el servidor las rechaza.
+    expect(saveButton('Quieto')).toBeTruthy();
+
+    removeSentadoDeManana();
+    expect(await screen.findByText(/La fecha de «Sentado» ya no está disponible/)).toBeTruthy();
+    expect(screen.getByText(/Al recargar, el día pasará a ser de solo consulta/)).toBeTruthy();
+    expect(days.removeScore).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recargar el día' }));
+    expect(
+      (await screen.findAllByText(/Esta fecha ya no está entre hoy y los 30 días anteriores/))
+        .length,
+    ).toBeGreaterThan(0);
+
+    // Ya no se ofrece nada que el servidor vaya a rechazar.
+    expect(screen.queryByRole('button', { name: 'Recargar el día' })).toBeNull();
+    expect(within(panel()).queryByRole('button', { name: /Quitar puntuación/ })).toBeNull();
+    fireEvent.click(tab(/^Tarde/));
+    expect(within(panel()).queryByRole('button', { name: /^Guardar/ })).toBeNull();
+    // El borrador ya no se puede guardar, así que se descarta; el registro guardado, no.
+    expect(within(card('Quieto')).getByText('Sin puntuar')).toBeTruthy();
+    fireEvent.click(tab(/^Mañana/));
+    expect(within(card('Sentado')).getByText('Puntuación guardada')).toBeTruthy();
+    expect(within(card('Sentado')).getByText(/Bien por la mañana/)).toBeTruthy();
+
+    // Se vuelve a pedir el mismo día, sin navegar ni redirigir.
+    expect(days.getDay).toHaveBeenCalledTimes(2);
+    expect(days.getDay).toHaveBeenLastCalledWith(PET.id, OLDEST);
+    expect(router.state.location.pathname).toBe(pathOf(PET.id, OLDEST));
+    expect(days.scoreExercise).not.toHaveBeenCalled();
+    expect(days.removeScore).toHaveBeenCalledTimes(1);
+  });
+
+  it('con la fecha ya fuera del intervalo no queda ningún borrador que bloquee la navegación', async () => {
+    days.removeScore.mockResolvedValueOnce(dateOutOfRange);
+    const { router } = await renderLoaded(pathOf(PET.id, OLDEST));
+    fireEvent.click(tab(/^Tarde/));
+    fillCard('Quieto', QUIETO, 2);
+    vi.setSystemTime(NEXT_DAY);
+    removeSentadoDeManana();
+    await screen.findByText(/La fecha de «Sentado» ya no está disponible/);
+    fireEvent.click(screen.getByRole('button', { name: 'Recargar el día' }));
+    await screen.findAllByText(/Esta fecha ya no está entre hoy/);
+
+    // Ir a «hoy» (el nuevo, 5 de noviembre) ya no pregunta por cambios sin guardar.
+    fireEvent.click(screen.getByRole('button', { name: 'Ir a hoy' }));
+    expect(dialog()).toBeNull();
+    expect(router.state.location.pathname).toBe(pathOf(PET.id, '2026-11-05'));
+  });
+
+  it('«Recargar el día» renueva los límites del navegador de fechas', async () => {
+    days.removeScore.mockResolvedValueOnce({ kind: 'not_found' });
+    await renderLoaded(pathOf(PET.id, TODAY));
+    // Hoy es el último día: no hay «siguiente».
+    expect(
+      (screen.getByRole('button', { name: 'Día siguiente' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    vi.setSystemTime(NEXT_DAY);
+    removeSentadoDeManana();
+    await screen.findByText(/o la mascota ya no están disponibles/);
+    fireEvent.click(screen.getByRole('button', { name: 'Recargar el día' }));
+
+    // Con la nueva fecha de hoy, el 4 de noviembre pasa a ser «ayer» y se puede avanzar.
+    await vi.waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: /^Día siguiente/ }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+  });
+
+  it('si la fecha sigue dentro del intervalo, la recarga conserva los borradores y deja todo editable', async () => {
+    days.removeScore.mockResolvedValueOnce({ kind: 'not_found' });
+    const { router } = await renderLoaded(pathOf(PET.id, TODAY));
+    fireEvent.click(tab(/^Tarde/));
+    fillCard('Quieto', QUIETO, 2, 'No se pierde');
+    vi.setSystemTime(NEXT_DAY); // el 4 de noviembre sigue siendo editable (ayer)
+    removeSentadoDeManana();
+    await screen.findByText(/o la mascota ya no están disponibles/);
+    fireEvent.click(screen.getByRole('button', { name: 'Recargar el día' }));
+    await vi.waitFor(() =>
+      expect(liveText()).toBe('Día recargado. Tus cambios sin guardar se conservan.'),
+    );
+
+    // Sin aviso de fecha, con las acciones disponibles y el borrador intacto.
+    expect(screen.queryByText(/Esta fecha ya no está entre hoy/)).toBeNull();
+    fireEvent.click(tab(/^Tarde/));
+    expect(notesBox('Quieto').value).toBe('No se pierde');
+    expect(saveButton('Quieto').disabled).toBe(false);
+    fireEvent.click(tab(/^Mañana/));
+    expect(
+      within(card('Sentado')).getByRole('button', { name: 'Quitar puntuación de Sentado' }),
+    ).toBeTruthy();
+    expect(router.state.location.pathname).toBe(pathOf(PET.id, TODAY));
   });
 });

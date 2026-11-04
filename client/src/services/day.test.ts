@@ -1,6 +1,6 @@
 import type { TrainingDayScoreInput } from '@dog-training/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getDay, scoreExercise } from './day';
+import { getDay, removeScore, scoreExercise } from './day';
 
 const PET_ID = '5d1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b11';
 const EXERCISE_ID = '7a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b01';
@@ -218,5 +218,72 @@ describe('scoreExercise', () => {
   it('un fallo de red es un error', async () => {
     mockFetch(new Error('sin red'));
     expect(await scoreExercise('csrf-1', PARAMS, INPUT)).toEqual({ kind: 'error' });
+  });
+});
+
+describe('removeScore', () => {
+  it('envía DELETE a la ruta con fecha, turno y ejercicio, con CSRF y sin cuerpo', async () => {
+    const fn = mockFetch(jsonResponse(204));
+    expect(await removeScore('csrf-1', PARAMS)).toEqual({ kind: 'ok', data: null });
+    const [path, init] = lastCall(fn);
+    expect(path).toBe(`/api/pets/${PET_ID}/day/2026-10-30/shifts/manana/exercises/${EXERCISE_ID}`);
+    expect(init.method).toBe('DELETE');
+    expect(init.headers).toEqual({ 'X-CSRF-Token': 'csrf-1' });
+    expect(init.body).toBeUndefined();
+  });
+
+  it('no usa la ruta del borrado general del Historial', async () => {
+    const fn = mockFetch(jsonResponse(204));
+    await removeScore('csrf-1', PARAMS);
+    expect(lastCall(fn)[0]).not.toContain('/api/training-logs');
+  });
+
+  it('codifica los segmentos de la ruta', async () => {
+    const fn = mockFetch(jsonResponse(404, errorBody('NOT_FOUND')));
+    await removeScore('csrf-1', { ...PARAMS, petId: 'a/b', exerciseId: 'c?d' });
+    expect(lastCall(fn)[0]).toBe('/api/pets/a%2Fb/day/2026-10-30/shifts/manana/exercises/c%3Fd');
+  });
+
+  it.each(['SHIFT_DISABLED', 'EXERCISE_NOT_IN_PLAN'])(
+    'el 409 %s se identifica con su código',
+    async (code) => {
+      mockFetch(jsonResponse(409, errorBody(code)));
+      expect(await removeScore('csrf-1', PARAMS)).toEqual({ kind: 'conflict_code', code });
+    },
+  );
+
+  it('otro 409 es un error genérico', async () => {
+    mockFetch(jsonResponse(409, errorBody('PLAN_LIMIT_REACHED')));
+    expect(await removeScore('csrf-1', PARAMS)).toEqual({ kind: 'error' });
+  });
+
+  it('un 400 de fecha llega por campo', async () => {
+    mockFetch(
+      jsonResponse(
+        400,
+        errorBody('VALIDATION_ERROR', [
+          { path: 'date', message: 'La fecha no puede ser anterior a 30 días' },
+        ]),
+      ),
+    );
+    expect(await removeScore('csrf-1', PARAMS)).toEqual({
+      kind: 'validation',
+      fieldErrors: { date: 'La fecha no puede ser anterior a 30 días' },
+    });
+  });
+
+  it.each([
+    [401, 'unauthenticated'],
+    [403, 'unauthenticated'],
+    [404, 'not_found'],
+    [500, 'error'],
+  ])('un %s se traduce a %s', async (status, kind) => {
+    mockFetch(jsonResponse(status, errorBody('X')));
+    expect(await removeScore('csrf-1', PARAMS)).toEqual({ kind });
+  });
+
+  it('un fallo de red es un error', async () => {
+    mockFetch(new Error('sin red'));
+    expect(await removeScore('csrf-1', PARAMS)).toEqual({ kind: 'error' });
   });
 });

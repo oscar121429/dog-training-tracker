@@ -246,4 +246,43 @@ describe('hasEditableChanges y pruneUneditableDrafts', () => {
   });
 });
 
+describe('fecha fuera del intervalo de registro (dateEditable = false)', () => {
+  const dirty = () =>
+    updateDraft(
+      updateDraft(initialEditState(dayOf()), 'casa', SIT.id, { score: 1 }),
+      'tarde',
+      DOWN.id,
+      { score: 2 },
+    );
+
+  it('por defecto la fecha se considera editable (no cambia el comportamiento anterior)', () => {
+    const state = dirty();
+    expect(hasEditableChanges(state)).toBe(true);
+    expect(pruneUneditableDrafts(state)).toEqual({ state, discarded: 0 });
+  });
+
+  it('ningún borrador cuenta como cambio editable: no debe bloquear la navegación', () => {
+    expect(hasEditableChanges(dirty(), true)).toBe(true);
+    expect(hasEditableChanges(dirty(), false)).toBe(false);
+  });
+
+  it('descarta todos los borradores y dice cuántos', () => {
+    const pruned = pruneUneditableDrafts(dirty(), false);
+    expect(pruned.discarded).toBe(2);
+    expect(pruned.state.drafts).toEqual({});
+  });
+
+  it('no toca el día ni los registros guardados', () => {
+    const state = dirty();
+    expect(pruneUneditableDrafts(state, false).state.day).toBe(state.day);
+  });
+
+  it('sin borradores devuelve el mismo estado', () => {
+    const state = initialEditState(dayOf());
+    const pruned = pruneUneditableDrafts(state, false);
+    expect(pruned.state).toBe(state);
+    expect(pruned.discarded).toBe(0);
+  });
+});
+
 type DayStateLike = ReturnType<typeof initialEditState>;

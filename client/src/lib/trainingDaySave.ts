@@ -35,25 +35,31 @@ const parseKey = (key: string): { shift: TrainingShift; exerciseId: string } => 
   return { shift: key.slice(0, separator) as TrainingShift, exerciseId: key.slice(separator + 1) };
 };
 
-const isEditableCard = (state: DayEditState, key: string): boolean => {
+const isEditableCard = (state: DayEditState, key: string, dateEditable: boolean): boolean => {
   const { shift, exerciseId } = parseKey(key);
   const shiftView = findShift(state.day, shift);
   const entry = findEntry(state.day, shift, exerciseId);
-  return shiftView !== undefined && entry !== undefined && isEntryEditable(shiftView, entry, true);
+  return (
+    shiftView !== undefined &&
+    entry !== undefined &&
+    isEntryEditable(shiftView, entry, dateEditable)
+  );
 };
 
 // ¿Hay cambios sin guardar en tarjetas que SE PUEDEN editar? Un borrador de una tarjeta que ya no es
 // editable (turno desactivado o ejercicio retirado tras recargar el día) no se ve ni se puede guardar,
-// así que no debe bloquear la navegación.
-export const hasEditableChanges = (state: DayEditState): boolean =>
-  Object.keys(state.drafts).some((key) => isEditableCard(state, key));
+// así que no debe bloquear la navegación. `dateEditable` es false cuando la fecha mostrada ya no está
+// dentro del intervalo de registro (hoy y 30 días atrás): entonces ninguna tarjeta es editable.
+export const hasEditableChanges = (state: DayEditState, dateEditable = true): boolean =>
+  Object.keys(state.drafts).some((key) => isEditableCard(state, key, dateEditable));
 
 // Quita los borradores de tarjetas que ya no son editables y dice cuántos. Si no hay ninguno, devuelve
 // el mismo estado.
 export const pruneUneditableDrafts = (
   state: DayEditState,
+  dateEditable = true,
 ): { state: DayEditState; discarded: number } => {
-  const keys = Object.keys(state.drafts).filter((key) => !isEditableCard(state, key));
+  const keys = Object.keys(state.drafts).filter((key) => !isEditableCard(state, key, dateEditable));
   if (keys.length === 0) return { state, discarded: 0 };
   const drafts = { ...state.drafts };
   for (const key of keys) delete drafts[key];

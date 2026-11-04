@@ -19,7 +19,7 @@ import { ReadOnlyEntryCard } from '../components/training/ReadOnlyEntryCard';
 import { ShiftTabs, shiftPanelId, shiftTabId } from '../components/training/ShiftTabs';
 import { Card, SelectField, buttonClass, secondaryButtonClass } from '../components/ui';
 import { UnsavedChangesDialog } from '../components/UnsavedChangesDialog';
-import { initialShift, resolveRouteDate } from '../lib/trainingDate';
+import { initialShift, isDateEditable, resolveRouteDate } from '../lib/trainingDate';
 import {
   applyDeletedLog,
   canDeleteEntryLog,
@@ -51,15 +51,20 @@ import {
   trainingSavingTexts,
 } from '../lib/unsavedChangesTexts';
 import { useUnsavedChangesGuard } from '../lib/useUnsavedChangesGuard';
-import { getDay, scoreExercise } from '../services/day';
+import { getDay, removeScore, scoreExercise } from '../services/day';
 import { listPets } from '../services/pets';
-import { deleteTrainingLog } from '../services/trainingLogs';
 
 // Pantalla «Entrenar» (/app/entrenar/:petId/:fecha?): la persona elige mascota, fecha (DayNavigator) y
 // turno (ShiftTabs), ve el día y guarda cada ejercicio por separado.
 //
 // - La fecha de la ruta se valida con `resolveRouteDate`: sin fecha, hoy; fecha inválida, futura o
 //   anterior a 30 días, redirección a hoy con `replace`. «Hoy» es siempre el de Madrid.
+// - Instante de referencia (hora del navegador): se renueva al cambiar de mascota, al cambiar de fecha y
+//   al pulsar «Recargar el día»; entre esos sucesos no se actualiza solo, aunque pase la medianoche. Las
+//   dos primeras renovaciones resuelven de nuevo la fecha de la ruta; la recarga solo recalcula qué
+//   fechas son editables y los límites del navegador de fechas, sin navegar ni cambiar la fecha mostrada.
+//   Si la fecha deja de ser editable, la pantalla pasa a solo lectura. Sin sincronización de relojes: si
+//   el del navegador difiere del del servidor, este puede rechazar con 400 una fecha que aquí es editable.
 // - La mascota sale de la ruta (no hay mascota activa persistente).
 // - Respuestas obsoletas: `useRemote` descarta el resultado de una petición cuando cambia su clave
 //   (mascota + fecha) o la página se desmonta, y mientras el resultado guardado no corresponda a la
@@ -134,12 +139,21 @@ export const TrainingDayPage = () => {
   const { petId = '', fecha } = useParams();
   const navigate = useNavigate();
   // Instante de referencia: se renueva en cada cambio de mascota o de fecha, así «hoy» no se queda
-  // atrás si la pantalla pasa abierta la medianoche.
+  // atrás si la pantalla pasa abierta la medianoche. Con él se resuelve la fecha de la ruta (`date`).
   const stamp = `${petId}|${fecha ?? ''}`;
   const [clock, setClock] = useState(() => ({ stamp, now: new Date() }));
   if (clock.stamp !== stamp) setClock({ stamp, now: new Date() });
-  const { now } = clock;
-  const { date, redirect } = resolveRouteDate(fecha, now);
+  const { date, redirect } = resolveRouteDate(fecha, clock.now);
+  // «Recargar el día» renueva además el instante con el que se decide qué fechas son editables y qué
+  // límites tiene el navegador de fechas, SIN cambiar la fecha mostrada ni navegar: si pasó la medianoche
+  // y la fecha mostrada ya queda fuera de hoy a 30 días atrás, se queda en solo lectura. Pertenece a la
+  // mascota y fecha en que se pidió: al cambiar de contexto se vuelve al instante de `clock`.
+  const [refreshed, setRefreshed] = useState<{ stamp: string; now: Date } | null>(null);
+  const now = refreshed !== null && refreshed.stamp === stamp ? refreshed.now : clock.now;
+  const refreshClock = useCallback(
+    (instant: Date) => setRefreshed({ stamp, now: instant }),
+    [stamp],
+  );
 
   const pets = useRemote(listPets, 'pets');
   const day = useRemote(() => loadDay(petId, date), `${petId}|${date}`);
@@ -220,6 +234,7 @@ export const TrainingDayPage = () => {
             now={now}
             day={day.state}
             onReload={day.reload}
+            onRefreshClock={refreshClock}
             announce={announce}
           />
         </>
@@ -238,10 +253,11 @@ interface DayBodyProps {
   now: Date;
   day: Remote<TrainingDay>;
   onReload: () => void;
+  onRefreshClock: (instant: Date) => void;
   announce: (text: string) => void;
 }
 
-const DayBody = ({ petId, date, now, day, onReload, announce }: DayBodyProps) => {
+const DayBody = ({ petId, date, now, day, onReload, onRefreshClock, announce }: DayBodyProps) => {
   switch (day.status) {
     case 'loading':
       return (
@@ -271,7 +287,16 @@ const DayBody = ({ petId, date, now, day, onReload, announce }: DayBodyProps) =>
         </div>
       );
     case 'ready':
-      return <DayContent petId={petId} date={date} now={now} day={day.data} announce={announce} />;
+      return (
+        <DayContent
+          petId={petId}
+          date={date}
+          now={now}
+          day={day.data}
+          onRefreshClock={onRefreshClock}
+          announce={announce}
+        />
+      );
   }
 };
 
@@ -344,11 +369,15 @@ interface DayContentProps {
   date: string;
   now: Date;
   day: TrainingDay;
+  onRefreshClock: (instant: Date) => void;
   announce: (text: string) => void;
 }
 
-const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
+const DayContent = ({ petId, date, now, day, onRefreshClock, announce }: DayContentProps) => {
   const idPrefix = useId();
+  // ¿La fecha mostrada sigue dentro del intervalo de registro (hoy y 30 días atrás) para el instante de
+  // referencia actual? Si no, el servidor rechazaría guardar y quitar: todo queda en solo lectura.
+  const dateEditable = isDateEditable(date, now);
   const { state: auth, refresh } = useAuth();
   const [selected, setSelected] = useState<TrainingShift>(() => initialShift(date, now));
   // Día mostrado y borradores locales (lib/trainingDayEdit.ts). Solo viven mientras se muestra este día.
@@ -359,9 +388,10 @@ const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
   const inFlight = useRef(new Set<string>());
   const mounted = useRef(false);
-  // Aviso con recarga manual del día: 'changed' tras un 404 o un 409; 'suggestion' si, tras quitar una
-  // puntuación, no se pudo recargar el día para actualizar la sugerencia de nivel.
-  const [reloadReason, setReloadReason] = useState<'changed' | 'suggestion' | null>(null);
+  // Aviso con recarga manual del día: 'changed' tras un 404 o un 409; 'date' tras un 400 por fecha fuera
+  // del intervalo; 'suggestion' si, tras quitar una puntuación, no se pudo recargar el día para
+  // actualizar la sugerencia de nivel.
+  const [reloadReason, setReloadReason] = useState<'changed' | 'date' | 'suggestion' | null>(null);
   // Elementos de las tarjetas (para el foco) y foco pendiente de aplicar tras el siguiente pintado.
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const pendingFocus = useRef<{ key: string; target: 'remove' | 'level' } | null>(null);
@@ -401,7 +431,7 @@ const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
     : busyKinds.includes('deleting')
       ? 'deleting'
       : null;
-  const guard = useUnsavedChangesGuard(hasEditableChanges(edit) || busyKind !== null);
+  const guard = useUnsavedChangesGuard(hasEditableChanges(edit, dateEditable) || busyKind !== null);
 
   const clearError = (key: string) => setErrors((current) => without(current, key));
 
@@ -409,7 +439,7 @@ const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
     const { exercise } = entry;
     const key = draftKey(shift, exercise.id);
     if (inFlight.current.has(key) || auth.status !== 'authenticated') return;
-    if (!canSaveEntry(edit, shift, exercise.id, true)) return;
+    if (!canSaveEntry(edit, shift, exercise.id, dateEditable)) return;
     const input = toScoreInput(entry, draftFor(edit.drafts, shift, entry));
     if (input === null) return;
 
@@ -441,22 +471,28 @@ const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
     announce('');
   };
 
-  // Quitar la puntuación guardada de una tarjeta (DELETE) y recargar el día para recuperar el nivel
-  // sugerido. Si falla, el registro y el borrador se conservan.
+  // Quitar la puntuación guardada de una tarjeta (DELETE específico de «Entrenar», con las mismas reglas
+  // que el guardado) y recargar el día para recuperar el nivel sugerido. Si falla, el registro y el
+  // borrador se conservan.
   const remove = async (shift: TrainingShift, entry: TrainingDayEntry) => {
     const { exercise, log } = entry;
     const key = draftKey(shift, exercise.id);
     const shiftView = edit.day.shifts.find((item) => item.shift === shift);
     if (log === null || shiftView === undefined) return;
     if (inFlight.current.has(key) || auth.status !== 'authenticated') return;
-    if (!canDeleteEntryLog(shiftView, entry, true)) return;
+    if (!canDeleteEntryLog(shiftView, entry, dateEditable)) return;
 
     inFlight.current.add(key);
     setBusy((state) => ({ ...state, [key]: 'deleting' }));
     clearError(key);
     announce(`Quitando la puntuación de ${exercise.name}…`);
 
-    const outcome = await deleteTrainingLog(auth.session.csrfToken, log.id);
+    const outcome = await removeScore(auth.session.csrfToken, {
+      petId,
+      date,
+      shift,
+      exerciseId: exercise.id,
+    });
     inFlight.current.delete(key);
     if (!mounted.current) return;
     pendingFocus.current = { key, target: outcome.kind === 'ok' ? 'level' : 'remove' };
@@ -473,10 +509,24 @@ const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
       outcome.kind === 'unauthenticated'
         ? AUTH_FAILURE
         : outcome.kind === 'not_found'
-          ? `El registro de «${exercise.name}» ya no existe. Recarga el día para ver el estado actual; tus cambios se conservan.`
-          : `No hemos podido quitar la puntuación de «${exercise.name}». Se conserva el registro: inténtalo de nuevo.`;
+          ? `El registro de «${exercise.name}» o la mascota ya no están disponibles. Recarga el día para ver el estado actual; tus cambios se conservan.`
+          : outcome.kind === 'validation'
+            ? // El único 400 posible es la fecha fuera de hoy a 30 días atrás (p. ej. tras pasar la
+              // medianoche con la pantalla abierta): reintentar seguiría fallando.
+              `La fecha de «${exercise.name}» ya no está disponible: solo se pueden modificar las puntuaciones de hoy y de los 30 días anteriores. No se ha quitado la puntuación. Recarga el día para ver el estado actual.`
+            : outcome.kind === 'conflict_code'
+              ? outcome.code === API_ERROR_CODES.shiftDisabled
+                ? 'Este turno se ha desactivado, así que no se puede quitar la puntuación. Recarga el día para ver el estado actual; tus cambios se conservan.'
+                : `«${exercise.name}» ya no está en el plan de este turno, así que no se puede quitar la puntuación aquí. Recarga el día para ver el estado actual; tus cambios se conservan.`
+              : `No hemos podido quitar la puntuación de «${exercise.name}». Se conserva el registro: inténtalo de nuevo.`;
     setErrors((state) => ({ ...state, [key]: text }));
-    if (outcome.kind === 'not_found') setReloadReason('changed');
+    if (
+      outcome.kind === 'not_found' ||
+      outcome.kind === 'conflict_code' ||
+      outcome.kind === 'validation'
+    ) {
+      setReloadReason(outcome.kind === 'validation' ? 'date' : 'changed');
+    }
     announce('');
   };
 
@@ -504,6 +554,11 @@ const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
     setReloading(true);
     setReloadNotice(null);
     announce('Recargando el día…');
+    // Renueva el instante de referencia (Europe/Madrid): si pasó la medianoche, se recalcula qué fechas
+    // son editables. Se hace al empezar, porque la hora real no depende de la respuesta del servidor.
+    const instant = new Date();
+    onRefreshClock(instant);
+    const editable = isDateEditable(date, instant);
     const outcome = await getDay(petId, date);
     if (!mounted.current) return;
     setReloading(false);
@@ -517,18 +572,24 @@ const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
       announce(text);
       return;
     }
-    // Se conservan los borradores que siguen difiriendo de lo guardado y que se pueden editar.
-    const { discarded } = pruneUneditableDrafts(reloadDay(editRef.current, outcome.data));
-    setEdit((current) => pruneUneditableDrafts(reloadDay(current, outcome.data)).state);
+    // Se conservan los borradores que siguen difiriendo de lo guardado y que se pueden editar. Si la fecha
+    // ya no es editable, ninguno lo es y se descartan todos; los registros guardados no se tocan.
+    const { discarded } = pruneUneditableDrafts(reloadDay(editRef.current, outcome.data), editable);
+    setEdit((current) => pruneUneditableDrafts(reloadDay(current, outcome.data), editable).state);
     setErrors({});
     setReloadReason(null);
-    const text =
+    const dropped =
       discarded > 0
-        ? `Día recargado. Se han descartado los cambios de ${discarded} ${
+        ? `Se han descartado los cambios de ${discarded} ${
             discarded === 1 ? 'ejercicio que ya no se puede' : 'ejercicios que ya no se pueden'
           } editar.`
-        : 'Día recargado. Tus cambios sin guardar se conservan.';
-    setReloadNotice(discarded > 0 ? text : null);
+        : '';
+    const text = editable
+      ? discarded > 0
+        ? `Día recargado. ${dropped}`
+        : 'Día recargado. Tus cambios sin guardar se conservan.'
+      : `Día recargado. Esta fecha ya no está entre hoy y los 30 días anteriores, así que se muestra solo para consultar.${dropped ? ` ${dropped}` : ''}`;
+    setReloadNotice(!editable || discarded > 0 ? text : null);
     announce(text);
   };
 
@@ -552,7 +613,9 @@ const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
           <p>
             {reloadReason === 'suggestion'
               ? 'La puntuación se ha quitado, pero no se ha podido actualizar la sugerencia de nivel. Tus cambios sin guardar se conservan.'
-              : 'El estado del día ha cambiado en el servidor. Tus cambios sin guardar se conservan.'}
+              : reloadReason === 'date'
+                ? 'La fecha ya no está disponible para modificar puntuaciones. Al recargar, el día pasará a ser de solo consulta y se descartarán los cambios sin guardar de esta fecha.'
+                : 'El estado del día ha cambiado en el servidor. Tus cambios sin guardar se conservan.'}
           </p>
           <button
             type="button"
@@ -590,6 +653,13 @@ const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
               {TRAINING_SHIFT_LABELS[shiftName]}
             </h2>
 
+            {!dateEditable && (
+              <NoticeBox tone="info">
+                Esta fecha ya no está entre hoy y los 30 días anteriores: puedes consultarla, pero
+                no modificar puntuaciones desde aquí. Las antiguas se corrigen desde el Historial.
+              </NoticeBox>
+            )}
+
             {!shift.enabled && (
               <NoticeBox tone="info">
                 Este turno está desactivado: puedes consultarlo, pero no registrar puntuaciones.{' '}
@@ -610,7 +680,7 @@ const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
 
             {planned.map((entry) => {
               const key = draftKey(shiftName, entry.exercise.id);
-              return isEntryEditable(shift, entry, true) ? (
+              return isEntryEditable(shift, entry, dateEditable) ? (
                 // El contenedor admite foco programático: al confirmar «Quitar puntuación» el botón
                 // desaparece y el foco se lleva aquí hasta que acaba la operación.
                 <div
@@ -626,7 +696,7 @@ const DayContent = ({ petId, date, now, day, announce }: DayContentProps) => {
                     entry={entry}
                     draft={draftFor(edit.drafts, shiftName, entry)}
                     dirty={isEntryDirty(edit, shiftName, entry.exercise.id)}
-                    canDelete={canDeleteEntryLog(shift, entry, true)}
+                    canDelete={canDeleteEntryLog(shift, entry, dateEditable)}
                     status={busy[key] ?? 'idle'}
                     error={errors[key]}
                     onChange={(patch) => {
