@@ -138,7 +138,8 @@ describe('rutas de Entrenar', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Día anterior/ }));
     await vi.waitFor(() => expect(shownDate()).toBe('2026-11-03'));
     await dayLoaded();
-    expect(pets.listPets).toHaveBeenCalledTimes(1);
+    // El marco (mascota activa) y la pantalla la piden al abrir; cambiar de fecha no la vuelve a pedir.
+    expect(pets.listPets).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -153,9 +154,13 @@ describe('menú principal', () => {
       'Entrenar',
       'Ejercicios',
       'Historial',
+      'Estadísticas',
     ]);
-    expect(within(nav).getByRole('link', { name: 'Entrenar' }).getAttribute('href')).toBe(
-      '/app/entrenar',
+    // «Entrenar» lleva directamente a la mascota activa (la primera, mientras no se elija otra).
+    await vi.waitFor(() =>
+      expect(within(nav).getByRole('link', { name: 'Entrenar' }).getAttribute('href')).toBe(
+        ENTRENAR,
+      ),
     );
     // El icono es decorativo.
     expect(
@@ -187,22 +192,25 @@ describe('menú principal', () => {
     },
   );
 
-  it('desde el menú se llega a la selección de mascota', async () => {
+  it('desde el menú se llega al entrenamiento de la mascota activa', async () => {
     const { router } = renderApp('/app');
-    fireEvent.click(within(await menu()).getByRole('link', { name: 'Entrenar' }));
-    expect(await screen.findByRole('list', { name: 'Mascotas para entrenar' })).toBeTruthy();
-    expect(router.state.location.pathname).toBe('/app/entrenar');
+    const nav = await menu();
+    await vi.waitFor(() =>
+      expect(within(nav).getByRole('link', { name: 'Entrenar' }).getAttribute('href')).toBe(
+        ENTRENAR,
+      ),
+    );
+    fireEvent.click(within(nav).getByRole('link', { name: 'Entrenar' }));
+    await dayLoaded();
+    expect(router.state.location.pathname).toBe(ENTRENAR);
   });
 
-  it('en el cajón móvil la opción funciona y cierra el menú', async () => {
-    renderApp('/app');
-    await menu();
-    fireEvent.click(screen.getByRole('button', { name: 'Abrir menú' }));
-    const links = screen.getAllByRole('link', { name: 'Entrenar' });
-    expect(links).toHaveLength(2); // barra lateral y cajón
-    fireEvent.click(links[1]!);
-    await screen.findByRole('list', { name: 'Mascotas para entrenar' });
-    expect(screen.queryAllByRole('button', { name: 'Cerrar menú' })).toHaveLength(0);
+  it('sin mascotas, «Entrenar» lleva a la pantalla donde se elige', async () => {
+    pets.listPets.mockResolvedValue({ kind: 'ok', data: [] });
+    const { router } = renderApp('/app');
+    fireEvent.click(within(await menu()).getByRole('link', { name: 'Entrenar' }));
+    await screen.findByText('Aún no tienes mascotas');
+    expect(router.state.location.pathname).toBe('/app/entrenar');
   });
 });
 
@@ -278,11 +286,26 @@ describe('protección de cambios sin guardar y navegación del navegador', () =>
     expect(auth.logout).not.toHaveBeenCalled();
   });
 
-  it('el enlace «Entrenar» del menú desde la propia pantalla con borradores también pregunta', async () => {
+  it('el enlace «Entrenar» del menú desde la propia pantalla no cambia de ruta: no pregunta ni pierde los borradores', async () => {
+    const { router } = renderApp(ENTRENAR);
+    await dayLoaded();
+    scoreFirstCard();
+    const nav = await menu();
+    await vi.waitFor(() =>
+      expect(within(nav).getByRole('link', { name: 'Entrenar' }).getAttribute('href')).toBe(
+        ENTRENAR,
+      ),
+    );
+    fireEvent.click(within(nav).getByRole('link', { name: 'Entrenar' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(router.state.location.pathname).toBe(ENTRENAR);
+  });
+
+  it('otro enlace del menú desde la pantalla con borradores sí pregunta', async () => {
     renderApp(ENTRENAR);
     await dayLoaded();
     scoreFirstCard();
-    fireEvent.click(within(await menu()).getByRole('link', { name: 'Entrenar' }));
+    fireEvent.click(within(await menu()).getByRole('link', { name: 'Historial' }));
     expect(await leaveDialog()).toBeTruthy();
   });
 

@@ -44,11 +44,15 @@ describe('listado de mascotas', () => {
     pending.resolve({ kind: 'ok', data: [PET, OTHER] });
 
     const list = await screen.findByRole('list', { name: 'Lista de mascotas' });
-    const links = within(list).getAllByRole('link');
-    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    // Cada tarjeta enlaza a la ficha desde su nombre y ofrece Entrenar y Editar.
+    expect(within(list).getByRole('link', { name: /^Luna/ }).getAttribute('href')).toBe(
       `/app/mascotas/${PET.id}`,
-      `/app/mascotas/${OTHER.id}`,
-    ]);
+    );
+    expect(
+      within(list)
+        .getByRole('link', { name: /^Bruno/ })
+        .getAttribute('href'),
+    ).toBe(`/app/mascotas/${OTHER.id}`);
     expect(within(list).getByText('Border collie · Hembra · 12,5 kg')).toBeTruthy();
     expect(screen.getByRole('link', { name: /Añadir mascota/ }).getAttribute('href')).toBe(
       '/app/mascotas/nueva',
@@ -65,6 +69,7 @@ describe('listado de mascotas', () => {
   });
 
   it('ante un error muestra el aviso y permite reintentar', async () => {
+    // La pantalla usa la lista del marco: una sola petición, que falla.
     pets.listPets
       .mockResolvedValueOnce({ kind: 'error' })
       .mockResolvedValueOnce({ kind: 'ok', data: [PET] });
@@ -73,7 +78,7 @@ describe('listado de mascotas', () => {
     expect(await screen.findByText(/No hemos podido cargar tus mascotas/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(await screen.findByRole('list', { name: 'Lista de mascotas' })).toBeTruthy();
-    expect(pets.listPets).toHaveBeenCalledTimes(2);
+    expect(pets.listPets).toHaveBeenCalledTimes(2); // carga + reintento
   });
 
   it('si el servidor responde 401 se vuelve a comprobar la sesión y se redirige a /login', async () => {

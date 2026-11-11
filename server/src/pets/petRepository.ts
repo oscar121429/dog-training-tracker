@@ -24,6 +24,8 @@ interface PetRow {
   weight_kg: number | null;
   sex: 'macho' | 'hembra' | null;
   notes: string | null;
+  // Versión de la fotografía (ms de pet_photos.updated_at) o null: nunca la imagen.
+  photo_version: number | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -31,7 +33,10 @@ interface PetRow {
 // La fecha sale como texto YYYY-MM-DD (el controlador de pg convertiría un `date` en un Date con zona
 // horaria local) y el peso como número (numeric llega como texto).
 const COLUMNS = `id, name, breed, to_char(birth_date, 'YYYY-MM-DD') AS birth_date,
-  weight_kg::float8 AS weight_kg, sex, notes, created_at, updated_at`;
+  weight_kg::float8 AS weight_kg, sex, notes,
+  (SELECT floor(extract(epoch FROM ph.updated_at) * 1000)::float8
+   FROM pet_photos ph WHERE ph.pet_id = pets.id) AS photo_version,
+  created_at, updated_at`;
 
 const toPet = (row: PetRow): Pet => ({
   id: row.id,
@@ -41,6 +46,10 @@ const toPet = (row: PetRow): Pet => ({
   weightKg: row.weight_kg,
   sex: row.sex,
   notes: row.notes,
+  photoUrl:
+    row.photo_version === null || row.photo_version === undefined
+      ? null
+      : `/api/pets/${row.id}/photo?v=${row.photo_version}`,
   createdAt: row.created_at.toISOString(),
   updatedAt: row.updated_at.toISOString(),
 });

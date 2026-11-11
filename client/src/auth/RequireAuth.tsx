@@ -5,7 +5,7 @@ import { useAuth } from './AuthContext';
 
 // Estas pantallas aparecen fuera de cualquier marco (aún no hay sesión confirmada): se centran solas.
 const Centered = ({ children }: { children: ReactNode }) => (
-  <div className="grid min-h-screen place-items-center bg-slate-50 p-4">
+  <div className="grid min-h-screen place-items-center bg-canvas p-4">
     <div className="w-full max-w-md text-center">{children}</div>
   </div>
 );
@@ -19,7 +19,7 @@ export const RequireAuth = ({ children }: { children: ReactNode }) => {
   if (state.status === 'loading') {
     return (
       <Centered>
-        <p className="text-slate-600" role="status">
+        <p className="text-ink-muted" role="status">
           Comprobando tu sesión…
         </p>
       </Centered>

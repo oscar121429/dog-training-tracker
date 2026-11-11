@@ -100,6 +100,9 @@ export const petSchema = z.strictObject({
   weightKg: z.number().nullable(),
   sex: z.enum(PET_SEXES).nullable(),
   notes: z.string().nullable(),
+  // Ruta de la fotografía (con su versión, para la caché del navegador) o null si no tiene. La imagen
+  // nunca viaja en la mascota: se pide aparte (GET /api/pets/:petId/photo).
+  photoUrl: z.string().nullable(),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
 });

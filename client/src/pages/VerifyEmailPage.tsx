@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AuthCard } from '../components/AuthCard';
+import { Button, ButtonLink } from '../components/Button';
 import { ResendVerificationForm } from '../components/ResendVerificationForm';
-import { Alert, Card, buttonClass, linkClass } from '../components/ui';
+import { Alert, linkClass } from '../components/ui';
 import { verifyEmail, type VerifyEmailOutcome } from '../services/auth';
 
 // Página intermedia del enlace del correo. El token llega en el FRAGMENTO de la URL
@@ -35,78 +37,74 @@ export const VerifyEmailPage = () => {
     setStatus(await verifyEmail(token));
   };
 
+  if (status === 'ready' || status === 'loading') {
+    return (
+      <AuthCard icon="mail" tone="info" title="Confirma tu correo electrónico">
+        <p className="text-ink">
+          Pulsa el botón para confirmar que esta dirección de correo te pertenece y activar tu
+          cuenta.
+        </p>
+        <Button
+          size="lg"
+          onClick={() => void confirm()}
+          loading={status === 'loading'}
+          loadingLabel="Confirmando…"
+          className="mt-6 w-full"
+        >
+          Confirmar mi correo electrónico
+        </Button>
+      </AuthCard>
+    );
+  }
+
+  if (status === 'verified') {
+    return (
+      <AuthCard icon="check" tone="success" title="¡Correo verificado!">
+        <Alert tone="success">Tu cuenta está activa. Ya puedes iniciar sesión.</Alert>
+        <ButtonLink to="/login" size="lg" className="mt-6 w-full">
+          Iniciar sesión
+        </ButtonLink>
+      </AuthCard>
+    );
+  }
+
+  if (status === 'invalid') {
+    return (
+      <AuthCard
+        icon="alert"
+        tone="danger"
+        title="Enlace no válido"
+        footer={
+          <Link to="/login" className={linkClass}>
+            Iniciar sesión
+          </Link>
+        }
+      >
+        <Alert tone="error">
+          El enlace de verificación no es válido, ha caducado o ya se ha utilizado. Si ya
+          verificaste tu correo, puedes iniciar sesión; si no, pide un nuevo enlace.
+        </Alert>
+        <ResendVerificationForm />
+      </AuthCard>
+    );
+  }
+
+  if (status === 'rate_limited') {
+    return (
+      <AuthCard icon="alert" tone="danger" title="Demasiados intentos">
+        <Alert tone="error">Inténtalo de nuevo más tarde.</Alert>
+      </AuthCard>
+    );
+  }
+
   return (
-    <div className="mx-auto max-w-md">
-      <Card>
-        {(status === 'ready' || status === 'loading') && (
-          <>
-            <h1 className="text-2xl font-bold">Confirma tu correo electrónico</h1>
-            <p className="mt-3 text-slate-700">
-              Pulsa el botón para confirmar que esta dirección de correo te pertenece y activar tu
-              cuenta.
-            </p>
-            <button
-              type="button"
-              onClick={() => void confirm()}
-              disabled={status === 'loading'}
-              className={`${buttonClass} mt-5`}
-            >
-              {status === 'loading' ? 'Confirmando…' : 'Confirmar mi correo electrónico'}
-            </button>
-          </>
-        )}
-
-        {status === 'verified' && (
-          <>
-            <h1 className="text-2xl font-bold">¡Correo verificado!</h1>
-            <div className="mt-4">
-              <Alert tone="success">Tu cuenta está activa. Ya puedes iniciar sesión.</Alert>
-            </div>
-            <Link to="/login" className={`${buttonClass} mt-5`}>
-              Iniciar sesión
-            </Link>
-          </>
-        )}
-
-        {status === 'invalid' && (
-          <>
-            <h1 className="text-2xl font-bold">Enlace no válido</h1>
-            <div className="mt-4">
-              <Alert tone="error">
-                El enlace de verificación no es válido, ha caducado o ya se ha utilizado. Si ya
-                verificaste tu correo, puedes iniciar sesión; si no, pide un nuevo enlace.
-              </Alert>
-            </div>
-            <ResendVerificationForm />
-            <Link to="/login" className={`${linkClass} mt-6 inline-block`}>
-              Iniciar sesión
-            </Link>
-          </>
-        )}
-
-        {status === 'rate_limited' && (
-          <>
-            <h1 className="text-2xl font-bold">Demasiados intentos</h1>
-            <div className="mt-4">
-              <Alert tone="error">Inténtalo de nuevo más tarde.</Alert>
-            </div>
-          </>
-        )}
-
-        {status === 'error' && (
-          <>
-            <h1 className="text-2xl font-bold">No hemos podido verificar tu correo</h1>
-            <div className="mt-4">
-              <Alert tone="error">
-                Ha ocurrido un problema. Tu enlace sigue siendo válido: vuelve a intentarlo.
-              </Alert>
-            </div>
-            <button type="button" onClick={() => void confirm()} className={`${buttonClass} mt-5`}>
-              Reintentar
-            </button>
-          </>
-        )}
-      </Card>
-    </div>
+    <AuthCard icon="alert" tone="danger" title="No hemos podido verificar tu correo">
+      <Alert tone="error">
+        Ha ocurrido un problema. Tu enlace sigue siendo válido: vuelve a intentarlo.
+      </Alert>
+      <Button size="lg" onClick={() => void confirm()} className="mt-6 w-full">
+        Reintentar
+      </Button>
+    </AuthCard>
   );
 };

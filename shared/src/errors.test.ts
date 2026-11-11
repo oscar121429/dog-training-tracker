@@ -64,6 +64,7 @@ describe('API_ERROR_CODES', () => {
       shiftDisabled: 'SHIFT_DISABLED',
       exerciseNotInPlan: 'EXERCISE_NOT_IN_PLAN',
       planLimitReached: 'PLAN_LIMIT_REACHED',
+      invalidImage: 'INVALID_IMAGE',
     });
   });
 });

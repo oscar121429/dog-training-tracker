@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { closeTestPool, openTestPool } from './openTestPool.js';
-import { migrateTestDatabase } from './prepareTestDatabase.js';
+import { restoreMigrations, revertWithLaterMigrations } from './migrationOrder.js';
 import { resetTestDatabase } from './testDatabase.js';
 
 const MIGRATION = '1793700000000_unify-plan-across-shifts';
@@ -24,8 +24,10 @@ describe('migración unify-plan-across-shifts (PostgreSQL de pruebas)', { timeou
       (row) => row.name === MIGRATION,
     );
 
-  const up = () => migrateTestDatabase('up', { quiet: true });
-  const down = () => migrateTestDatabase('down', { quiet: true, file: MIGRATION });
+  // No dependen de que esta sea la última migración: «down» revierte antes las posteriores (p. ej. las
+  // fotografías) y «up» aplica todo lo pendiente en orden y comprueba que no falta ninguna (ver migrationOrder.ts).
+  const up = () => restoreMigrations(pool);
+  const down = () => revertWithLaterMigrations(pool, MIGRATION);
 
   const insertUser = async (email = 'ana@example.com'): Promise<string> =>
     (

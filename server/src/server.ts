@@ -4,6 +4,7 @@ import { createPostgresVerificationService } from './auth/postgresVerificationSe
 import { startSessionPurge } from './auth/sessionPurge.js';
 import { createSessionRepository } from './auth/sessionRepository.js';
 import { createExerciseRepository } from './exercises/exerciseRepository.js';
+import { createPetPhotoRepository } from './pets/petPhotoRepository.js';
 import { createPetRepository } from './pets/petRepository.js';
 import { createTrainingLogRepository } from './trainingLogs/trainingLogRepository.js';
 import { createPlanRepository } from './trainingPlan/planRepository.js';
@@ -57,6 +58,7 @@ const main = async (): Promise<void> => {
     authService,
     verificationService,
     petRepository: createPetRepository(pool),
+    petPhotoRepository: createPetPhotoRepository(pool),
     exerciseRepository: createExerciseRepository(pool),
     trainingLogRepository: createTrainingLogRepository(pool),
     planRepository: createPlanRepository(pool),

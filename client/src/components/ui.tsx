@@ -5,22 +5,37 @@ import type {
   TextareaHTMLAttributes,
 } from 'react';
 
-// Piezas visuales compartidas por las páginas. Mismo estilo que la página /verify-email:
-// Tailwind con la paleta slate y botón principal oscuro.
+// Piezas visuales compartidas por las páginas. Tailwind con los tokens de marca de index.css (botón
+// principal verde de marca) y la paleta slate para el resto, que migrará poco a poco.
 
-export const buttonClass =
-  'inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 font-semibold text-white transition hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60';
+// Anillo de foco único para toda la aplicación: verde de marca (6,5:1 sobre blanco). Los controles de
+// formulario usan el mismo color con un desplazamiento menor.
+export const focusRingClass =
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700';
+const controlFocusClass =
+  'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-700';
 
-export const secondaryButtonClass =
-  'inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 font-semibold text-slate-900 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60';
+// Piezas de los botones. `Button` / `ButtonLink` (Button.tsx) las combinan por variante y tamaño; `buttonClass`
+// y `secondaryButtonClass` siguen siendo la forma de dar estilo de botón a un enlace o a un `<button>` suelto.
+export const buttonBaseClass = `inline-flex items-center justify-center rounded-lg font-semibold transition ${focusRingClass} disabled:cursor-not-allowed disabled:opacity-60`;
+export const buttonSizeClasses = {
+  md: 'px-4 py-2.5',
+  sm: 'px-3 py-1.5 text-sm',
+  lg: 'px-6 py-3 text-base',
+} as const;
+// Primario: blanco sobre brand-800 (9,3:1); al pasar el ratón, brand-700 (6,5:1).
+export const buttonPrimaryTone = 'bg-brand-800 text-white hover:bg-brand-700';
+export const buttonSecondaryTone =
+  'border border-slate-300 bg-white text-slate-900 hover:bg-slate-50';
 
-export const linkClass =
-  'font-medium text-slate-900 underline underline-offset-2 hover:text-slate-600';
+export const buttonClass = `${buttonBaseClass} ${buttonSizeClasses.md} ${buttonPrimaryTone}`;
+
+export const secondaryButtonClass = `${buttonBaseClass} ${buttonSizeClasses.md} ${buttonSecondaryTone}`;
+
+export const linkClass = `rounded-sm font-medium text-slate-900 underline underline-offset-2 hover:text-slate-600 ${focusRingClass}`;
 
 export const Card = ({ children }: { children: ReactNode }) => (
-  <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-    {children}
-  </div>
+  <div className="rounded-2xl border border-line bg-surface p-6 shadow-sm sm:p-8">{children}</div>
 );
 
 // Etiqueta de las funciones que todavía no existen.
@@ -53,9 +68,19 @@ type TextFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'id'> & {
   label: string;
   error?: string | undefined;
   hint?: string | undefined;
+  // Elemento dentro del campo, a la derecha (p. ej. el botón de mostrar la contraseña).
+  trailing?: ReactNode;
 };
 
-export const TextField = ({ id, label, error, hint, className, ...input }: TextFieldProps) => {
+export const TextField = ({
+  id,
+  label,
+  error,
+  hint,
+  trailing,
+  className,
+  ...input
+}: TextFieldProps) => {
   const describedBy = [error ? `${id}-error` : null, hint ? `${id}-hint` : null]
     .filter(Boolean)
     .join(' ');
@@ -64,15 +89,20 @@ export const TextField = ({ id, label, error, hint, className, ...input }: TextF
       <label className="block text-sm font-medium text-slate-700" htmlFor={id}>
         {label}
       </label>
-      <input
-        id={id}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy || undefined}
-        className={`mt-1 block w-full rounded-lg border px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-slate-900 ${
-          error ? 'border-red-500' : 'border-slate-300'
-        } ${className ?? ''}`}
-        {...input}
-      />
+      <div className="relative">
+        <input
+          id={id}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy || undefined}
+          className={`mt-1 block w-full rounded-lg border bg-white px-3 py-2 text-base ${controlFocusClass} ${
+            error ? 'border-red-500' : 'border-slate-300'
+          } ${trailing ? 'pr-12' : ''} ${className ?? ''}`}
+          {...input}
+        />
+        {trailing && (
+          <div className="absolute inset-y-0 right-1 flex items-end pb-1">{trailing}</div>
+        )}
+      </div>
       {hint && (
         <p id={`${id}-hint`} className="mt-1 text-sm text-slate-500">
           {hint}
@@ -88,7 +118,7 @@ export const TextField = ({ id, label, error, hint, className, ...input }: TextF
 };
 
 const controlClass = (error: string | undefined): string =>
-  `mt-1 block w-full rounded-lg border bg-white px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-slate-900 ${
+  `mt-1 block w-full rounded-lg border bg-white px-3 py-2 text-base ${controlFocusClass} ${
     error ? 'border-red-500' : 'border-slate-300'
   }`;
 

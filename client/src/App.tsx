@@ -13,6 +13,7 @@ import { LoginPage } from './pages/LoginPage';
 import { PetDetailPage } from './pages/PetDetailPage';
 import { PetFormPage } from './pages/PetFormPage';
 import { PlanEditorPage } from './pages/PlanEditorPage';
+import { StatsPage } from './pages/StatsPage';
 import { TrainingDayPage } from './pages/TrainingDayPage';
 import { TrainingPetSelectPage } from './pages/TrainingPetSelectPage';
 import { PetsPage } from './pages/PetsPage';
@@ -52,6 +53,7 @@ export const App = () => (
         <Route path="/app/ejercicios/nuevo" element={<ExerciseFormPage />} />
         <Route path="/app/ejercicios/:exerciseId" element={<ExerciseDetailPage />} />
         <Route path="/app/ejercicios/:exerciseId/editar" element={<ExerciseFormPage />} />
+        <Route path="/app/estadisticas" element={<StatsPage />} />
         <Route path="/app/historial" element={<HistoryPage />} />
         <Route path="/app/historial/nueva" element={<TrainingLogFormPage />} />
         <Route path="/app/historial/:logId" element={<TrainingLogDetailPage />} />

@@ -1,5 +1,4 @@
-import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import {
   PET_BREED_MAX_LENGTH,
   PET_MIN_BIRTH_DATE,
@@ -11,14 +10,8 @@ import {
   type PetInput,
 } from '@dog-training/shared';
 import type { FieldErrors } from '../services/pets';
-import {
-  Alert,
-  SelectField,
-  TextAreaField,
-  TextField,
-  buttonClass,
-  secondaryButtonClass,
-} from './ui';
+import { Button, ButtonLink } from './Button';
+import { Alert, SelectField, TextAreaField, TextField } from './ui';
 
 export type PetFormResult =
   { ok: true } | { ok: false; fieldErrors?: FieldErrors; message?: string };
@@ -40,9 +33,17 @@ interface PetFormProps {
   submitLabel: string;
   cancelTo: string;
   onSubmit: (input: PetInput) => Promise<PetFormResult>;
+  // Fotografía de la mascota (recibe el nombre escrito, para la inicial y los textos). Opcional.
+  renderPhoto?: (name: string) => ReactNode;
 }
 
-export const PetForm = ({ initial, submitLabel, cancelTo, onSubmit }: PetFormProps) => {
+export const PetForm = ({
+  initial,
+  submitLabel,
+  cancelTo,
+  onSubmit,
+  renderPhoto,
+}: PetFormProps) => {
   const [name, setName] = useState(initial?.name ?? '');
   const [breed, setBreed] = useState(initial?.breed ?? '');
   const [birthDate, setBirthDate] = useState(initial?.birthDate ?? '');
@@ -100,6 +101,10 @@ export const PetForm = ({ initial, submitLabel, cancelTo, onSubmit }: PetFormPro
 
   return (
     <form className="space-y-5" noValidate onSubmit={(event) => void submit(event)}>
+      {renderPhoto?.(name)}
+      <p className="text-sm text-ink-muted">
+        Los campos marcados con * son obligatorios. El resto es opcional.
+      </p>
       <TextField
         id="pet-name"
         label="Nombre *"
@@ -165,12 +170,12 @@ export const PetForm = ({ initial, submitLabel, cancelTo, onSubmit }: PetFormPro
       {formError !== null && <Alert tone="error">{formError}</Alert>}
 
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-        <Link to={cancelTo} className={secondaryButtonClass}>
+        <ButtonLink to={cancelTo} variant="secondary">
           Cancelar
-        </Link>
-        <button type="submit" disabled={submitting} className={buttonClass}>
-          {submitting ? 'Guardando…' : submitLabel}
-        </button>
+        </ButtonLink>
+        <Button type="submit" loading={submitting} loadingLabel="Guardando…">
+          {submitLabel}
+        </Button>
       </div>
     </form>
   );

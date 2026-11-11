@@ -326,3 +326,134 @@ describe('trainingLogRepository.list', () => {
     expect(page?.nextCursor).toBeNull();
   });
 });
+
+describe('trainingLogRepository.getStats', () => {
+  const EXERCISE = '7a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b01';
+  const QUERY = { petId: PET, from: '2026-10-01', to: '2026-10-31' };
+  const FOUND = { rows: [{ '?column?': 1 }], rowCount: 1 };
+  const seriesRow = (overrides: Record<string, unknown> = {}) => ({
+    date: '2026-10-29',
+    average_score: 2.5,
+    score_count: 2,
+    ...overrides,
+  });
+  const weekRow = (overrides: Record<string, unknown> = {}) => ({
+    week_start: '2026-10-26',
+    active_days: 2,
+    score_count: 3,
+    average_score: 2.67,
+    ...overrides,
+  });
+
+  it('agrega por día y por semana y traduce las filas al contrato (fechas y medias tal cual)', async () => {
+    const { db } = fakeDb([
+      FOUND,
+      {
+        rows: [seriesRow({ date: '2026-10-28', average_score: 0, score_count: 1 }), seriesRow()],
+      },
+      { rows: [weekRow()] },
+    ]);
+    const stats = await createTrainingLogRepository(db).getStats(USER, QUERY);
+    expect(stats).toEqual({
+      series: [
+        { date: '2026-10-28', averageScore: 0, scoreCount: 1 },
+        { date: '2026-10-29', averageScore: 2.5, scoreCount: 2 },
+      ],
+      weeks: [{ weekStart: '2026-10-26', activeDays: 2, scoreCount: 3, averageScore: 2.67 }],
+    });
+  });
+
+  it('sin registros devuelve listas vacías (no inventa ceros ni días)', async () => {
+    const { db } = fakeDb([FOUND, { rows: [] }, { rows: [] }]);
+    expect(await createTrainingLogRepository(db).getStats(USER, QUERY)).toEqual({
+      series: [],
+      weeks: [],
+    });
+  });
+
+  it('comprueba primero que la mascota es del usuario; si no, null y no agrega nada', async () => {
+    const { db, calls } = fakeDb([{ rows: [], rowCount: 0 }]);
+    expect(await createTrainingLogRepository(db).getStats(USER, QUERY)).toBeNull();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.text).toMatch(/FROM pets WHERE id = \$2 AND user_id = \$1/);
+    expect(calls[0]?.values).toEqual([USER, PET]);
+  });
+
+  it('con ejercicio filtrado comprueba que es accesible; si no, null y no agrega nada', async () => {
+    const { db, calls } = fakeDb([FOUND, { rows: [], rowCount: 0 }]);
+    const stats = await createTrainingLogRepository(db).getStats(USER, {
+      ...QUERY,
+      exerciseId: EXERCISE,
+    });
+    expect(stats).toBeNull();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.text).toMatch(/user_id IS NULL OR user_id = \$1/);
+    expect(calls[1]?.values).toEqual([USER, EXERCISE]);
+  });
+
+  it('limita siempre por usuario, mascota y fechas con parámetros, y excluye registros sin puntuación', async () => {
+    const { db, calls } = fakeDb([FOUND, { rows: [] }, { rows: [] }]);
+    await createTrainingLogRepository(db).getStats(USER, QUERY);
+    for (const call of calls.slice(1)) {
+      expect(call.text).toMatch(/t\.user_id = \$1 AND t\.pet_id = \$2/);
+      expect(call.text).toMatch(/t\.trained_on >= \$3::date AND t\.trained_on <= \$4::date/);
+      expect(call.text).toMatch(/t\.score IS NOT NULL/);
+      // El 0 es una puntuación real: ningún filtro lo excluye.
+      expect(call.text).not.toMatch(/score\s*(>|<>|!=)\s*0/);
+      expect(call.text).not.toMatch(/exercise_id|t\.shift/);
+      expect(call.values).toEqual([USER, PET, '2026-10-01', '2026-10-31']);
+    }
+  });
+
+  it('el filtro por ejercicio y por turno se añade como parámetro, en las dos consultas', async () => {
+    const { db, calls } = fakeDb([FOUND, FOUND, { rows: [] }, { rows: [] }]);
+    await createTrainingLogRepository(db).getStats(USER, {
+      ...QUERY,
+      exerciseId: EXERCISE,
+      shift: 'tarde',
+    });
+    for (const call of calls.slice(2)) {
+      expect(call.text).toMatch(/t\.exercise_id = \$5 AND t\.shift = \$6/);
+      expect(call.values).toEqual([USER, PET, '2026-10-01', '2026-10-31', EXERCISE, 'tarde']);
+      expect(call.text).not.toContain(EXERCISE);
+      expect(call.text).not.toContain('tarde');
+    }
+  });
+
+  it('solo el turno: el parámetro del turno es el quinto', async () => {
+    const { db, calls } = fakeDb([FOUND, { rows: [] }, { rows: [] }]);
+    await createTrainingLogRepository(db).getStats(USER, { ...QUERY, shift: 'casa' });
+    expect(calls[1]?.text).toMatch(/t\.shift = \$5/);
+    expect(calls[1]?.values).toEqual([USER, PET, '2026-10-01', '2026-10-31', 'casa']);
+  });
+
+  it('separa por fecha y por semana (lunes) en SQL, con medias redondeadas y recuentos enteros', async () => {
+    const { db, calls } = fakeDb([FOUND, { rows: [] }, { rows: [] }]);
+    await createTrainingLogRepository(db).getStats(USER, QUERY);
+    expect(calls[1]?.text).toMatch(/GROUP BY t\.trained_on/);
+    expect(calls[1]?.text).toMatch(/ORDER BY t\.trained_on ASC/);
+    expect(calls[1]?.text).toMatch(/ROUND\(AVG\(t\.score\), 2\)::float8/);
+    expect(calls[1]?.text).toMatch(/COUNT\(\*\)::int/);
+    expect(calls[2]?.text).toMatch(/GROUP BY date_trunc\('week', t\.trained_on\)/);
+    expect(calls[2]?.text).toMatch(/COUNT\(DISTINCT t\.trained_on\)::int/);
+  });
+
+  it('un fallo de la base de datos se propaga (la ruta lo convierte en 500 genérico)', async () => {
+    const query = vi.fn(async () => {
+      throw new Error('connection terminated');
+    });
+    const repo = createTrainingLogRepository({ query } as unknown as Queryable);
+    await expect(repo.getStats(USER, QUERY)).rejects.toThrow('connection terminated');
+  });
+
+  it('un fallo en la agregación, tras comprobar el acceso, también se propaga', async () => {
+    let n = 0;
+    const query = vi.fn(async () => {
+      n += 1;
+      if (n === 1) return { rows: [{}], rowCount: 1 };
+      throw new Error('boom');
+    });
+    const repo = createTrainingLogRepository({ query } as unknown as Queryable);
+    await expect(repo.getStats(USER, QUERY)).rejects.toThrow('boom');
+  });
+});

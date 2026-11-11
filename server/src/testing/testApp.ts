@@ -2,6 +2,7 @@ import type { AppDependencies } from '../app.js';
 import type { AuthService } from '../auth/authService.js';
 import type { VerificationService } from '../auth/verificationService.js';
 import type { ExerciseRepository } from '../exercises/exerciseRepository.js';
+import type { PetPhotoRepository } from '../pets/petPhotoRepository.js';
 import type { PetRepository } from '../pets/petRepository.js';
 import type { TrainingLogRepository } from '../trainingLogs/trainingLogRepository.js';
 import type { PlanRepository } from '../trainingPlan/planRepository.js';
@@ -60,6 +61,14 @@ export const createUnusedPetRepository = (): PetRepository => {
   return { list: unused, get: unused, create: unused, update: unused, delete: unused };
 };
 
+// Repositorio de fotografías para pruebas que no lo usan: cualquier uso inesperado falla.
+export const createUnusedPetPhotoRepository = (): PetPhotoRepository => {
+  const unused = async (): Promise<never> => {
+    throw new Error('petPhotoRepository no debería usarse en esta prueba');
+  };
+  return { get: unused, put: unused, delete: unused };
+};
+
 // Repositorio de ejercicios para pruebas que no lo usan: cualquier uso inesperado falla.
 export const createUnusedExerciseRepository = (): ExerciseRepository => {
   const unused = async (): Promise<never> => {
@@ -80,6 +89,7 @@ export const createUnusedTrainingLogRepository = (): TrainingLogRepository => {
     update: unused,
     findLevelExerciseId: unused,
     delete: unused,
+    getStats: unused,
   };
 };
 
@@ -104,6 +114,7 @@ export const testAppDeps = (
   authService: createUnusedAuthService(),
   verificationService: createUnusedVerificationService(),
   petRepository: createUnusedPetRepository(),
+  petPhotoRepository: createUnusedPetPhotoRepository(),
   exerciseRepository: createUnusedExerciseRepository(),
   trainingLogRepository: createUnusedTrainingLogRepository(),
   planRepository: createUnusedPlanRepository(),

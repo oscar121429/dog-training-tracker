@@ -75,6 +75,7 @@ const setup = () => {
       .fn<TrainingLogRepository['findLevelExerciseId']>()
       .mockResolvedValue(EXERCISE_ID),
     delete: vi.fn<TrainingLogRepository['delete']>().mockResolvedValue(true),
+    getStats: vi.fn<TrainingLogRepository['getStats']>(),
   };
   const app = createApp(
     testAppDeps({

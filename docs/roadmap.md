@@ -11,16 +11,16 @@ canino (mascotas, ejercicios y registros diarios de progreso).
 
 ## Resumen
 
-| Fase | Nombre                            | Estado                                           |
-| ---- | --------------------------------- | ------------------------------------------------ |
-| 0    | Cimientos                         | Completada y validada (falta prueba de BD caída) |
-| 1    | Autenticación y base multiusuario | En curso (esquemas Zod y migración de tablas)    |
-| 2    | Perfil y gestión de mascotas      | En curso (CRUD implementado y migrado)           |
-| 3    | Catálogo de ejercicios            | Implementada                                     |
-| 4    | Registros de entrenamiento        | Implementada (turnos: ver «4+»)                  |
-| 4+   | Planificación diaria por turnos   | Implementada y verificada a mano (E1–E8)         |
-| 5    | Panel de progreso                 | No iniciada; hay decisiones pendientes           |
-| 6    | Preparación para producción       | No iniciada                                      |
+| Fase | Nombre                            | Estado                                             |
+| ---- | --------------------------------- | -------------------------------------------------- |
+| 0    | Cimientos                         | Completada y validada (falta prueba de BD caída)   |
+| 1    | Autenticación y base multiusuario | En curso (esquemas Zod y migración de tablas)      |
+| 2    | Perfil y gestión de mascotas      | En curso (CRUD implementado y migrado)             |
+| 3    | Catálogo de ejercicios            | Implementada                                       |
+| 4    | Registros de entrenamiento        | Implementada (turnos: ver «4+»)                    |
+| 4+   | Planificación diaria por turnos   | Implementada y verificada a mano (E1–E8)           |
+| 5    | Panel de progreso                 | En curso: página Estadísticas; el resto, pendiente |
+| 6    | Preparación para producción       | No iniciada                                        |
 
 ---
 
@@ -193,7 +193,7 @@ administrativos y bloqueo de cuenta.
 
 1. **Datos de la mascota**: nombre (obligatorio, 1–60 caracteres), raza (≤80), fecha de nacimiento
    (real, ≥ 1990-01-01 y no futura), peso en kg (> 0 y ≤ 150, hasta dos decimales), sexo (`macho` o
-   `hembra`) y observaciones (≤2000). Todo opcional salvo el nombre. Sin fotografía (fase posterior).
+   `hembra`) y observaciones (≤2000). Todo opcional salvo el nombre. La fotografía de perfil se añadió después (ver más abajo).
 2. **Eliminación definitiva con confirmación** (borrado físico, `DELETE`). Sustituye a la idea
    inicial de archivar. Se mantiene en la Fase 4: al eliminar una mascota también se elimina su
    historial de entrenamientos (cascada), y la interfaz lo avisa antes de confirmar.
@@ -214,7 +214,12 @@ administrativos y bloqueo de cuenta.
 - [ ] Formato de la edad (años y meses, semanas para cachorros...): **[PENDIENTE]**; hoy solo se muestra la
       fecha de nacimiento.
 - [ ] Fecha de nacimiento aproximada o desconocida: **[PENDIENTE]**.
-- [ ] Fotografía de la mascota (fase posterior) y página de perfil de la persona usuaria.
+- [x] Fotografía de la mascota (JPEG, PNG o WebP, ≤ 512 KB): recorte cuadrado y procesamiento en el
+      navegador, almacenamiento en PostgreSQL (`pet_photos`) y `GET`/`PUT`/`DELETE`
+      `/api/pets/:petId/photo`. Probada con tests unitarios y con integración en `dogapp_test`. **Pendiente
+      de aplicar la migración en `dogapp_dev`** y de probarla con un teléfono físico y visualmente contra
+      `dogapp_dev` (las capturas usaron datos simulados).
+- [ ] Página de perfil de la persona usuaria.
 
 **Criterios de aceptación**
 
@@ -518,15 +523,42 @@ Pendiente (mejoras y decisiones, no implementado):
 
 **Objetivo**: resúmenes, evolución y visualización del historial.
 
+**Decisiones [DECIDIDO] (Estadísticas, acordadas el 11 de noviembre de 2026)**
+
+1. Las estadísticas se calculan **solo con registros reales** de `training_logs`. Un día o una semana sin
+   registros se **excluye** (no cuenta como 0 ni se rellena); el 0 es una puntuación real y sí cuenta.
+2. Vista **por mascota**, con filtro opcional por ejercicio y (en la API) por turno. Sin ejercicio
+   seleccionado, la evolución es la **media diaria de toda la mascota**; con ejercicio, la de ese ejercicio.
+3. Periodo por defecto de **30 días**; máximo de **366 días**.
+4. Métricas: media de puntuación por día (con el número de puntuaciones que la forman) y, por semana de
+   lunes a domingo en `Europe/Madrid`, días con actividad, número de puntuaciones y media.
+5. Gráfica de línea en SVG propio, sin dependencias, con alternativa tabular accesible.
+
+**Avance** (detalle en `docs/architecture.md`, «Estadísticas»)
+
+- [x] API `GET /api/pets/:petId/stats?from&to&exerciseId&shift` (esquemas en
+      `shared/src/trainingStats.ts`, `TrainingLogRepository.getStats`), con tests unitarios y un test de
+      integración específico (`getStats.int.test.ts`, 11 tests correctos contra `dogapp_test`; **no** se
+      ha hecho una pasada completa de `npm run test:int`).
+- [x] Página `/app/estadisticas` (selectores de mascota, ejercicio y periodo; gráfica de evolución y resumen
+      semanal; estados de carga, error y sin datos) y entrada «Estadísticas» activa en el menú. Probada con
+      tests unitarios; **no verificada a mano en un navegador** ni con lectores de pantalla.
+- [x] El Dashboard (`/app`) muestra datos reales de la mascota elegida, sin endpoints nuevos: tarjetas
+      «Actividad» (puntuaciones y días con actividad) y «Progreso» (media) de los últimos 30 días, con la
+      API de estadísticas; «Actividad reciente» (últimos 5 registros, con ejercicio, fecha, turno y
+      puntuación), con el listado del Historial; y accesos rápidos a Entrenar, Historial y Estadísticas.
+      Probado con tests unitarios; no verificado a mano en un navegador.
+- [ ] Filtro por turno en la interfaz de Estadísticas (la API ya lo admite).
+
 **Decisiones pendientes [PENDIENTE] — no inventar métricas**
 
-- Qué métricas se muestran (media semanal, racha, ejercicios sin practicar...) y cómo se calculan.
-- Periodos (semana, mes, rango libre) y vista por mascota o global.
-- Qué hacer con días sin registro (¿cuentan como 0 o se excluyen?).
-- Tipos de gráfico y accesibilidad.
+- Otras métricas (rachas, ejercicios sin practicar, comparativas entre mascotas) y cómo se calcularían.
+- Vista global (todas las mascotas a la vez).
+- Rango libre de fechas en la interfaz (hoy hay cuatro periodos predefinidos).
 
-**Criterios de aceptación**: se definen cuando se acuerden las métricas. Mínimo exigible: los datos
-mostrados coinciden con los registros del usuario, respetan su aislamiento y las semanas de la Fase 4.
+**Criterios de aceptación**: los datos mostrados coinciden con los registros del usuario, respetan su
+aislamiento y las semanas de la Fase 4 (cumplido para Estadísticas por mascota; ver los tests de
+integración).
 
 ---
 

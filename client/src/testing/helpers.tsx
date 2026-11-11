@@ -41,6 +41,7 @@ export const PET: Pet = {
   weightKg: 12.5,
   sex: 'hembra',
   notes: 'Muy activa',
+  photoUrl: null,
   createdAt: '2026-10-28T10:00:00.000Z',
   updatedAt: '2026-10-28T10:00:00.000Z',
 };
@@ -94,4 +95,24 @@ export const CUSTOM_EXERCISE: Exercise = {
   levels: [level('8a1f3b0e-2c0a-4a43-8d57-0a6f3f1d9b21', 'facil')],
   createdAt: '2026-10-28T10:00:00.000Z',
   updatedAt: '2026-10-28T10:00:00.000Z',
+};
+
+// Simula el ancho de la pantalla: `true` = escritorio (barra lateral), `false` = móvil (barra inferior).
+// Sin esto, el entorno de pruebas no tiene `matchMedia` y la aplicación se monta como escritorio.
+// Devuelve la función que lo restaura (llamarla en `afterEach`).
+export const mockViewport = (desktop: boolean): (() => void) => {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes('min-width') ? desktop : false,
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+  return () => {
+    window.matchMedia = original;
+  };
 };

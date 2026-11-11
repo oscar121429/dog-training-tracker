@@ -2,8 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { PASSWORD_MIN_LENGTH, registerRequestSchema } from '@dog-training/shared';
 import { useAuth } from '../auth/AuthContext';
+import { AuthCard } from '../components/AuthCard';
+import { Button } from '../components/Button';
+import { PasswordField } from '../components/PasswordField';
 import { ResendVerificationForm } from '../components/ResendVerificationForm';
-import { Alert, Card, TextField, buttonClass, linkClass } from '../components/ui';
+import { Alert, TextField, linkClass } from '../components/ui';
 import { register } from '../services/auth';
 
 type FieldErrors = { email?: string; password?: string };
@@ -71,77 +74,82 @@ export const RegisterPage = () => {
 
   if (created !== null) {
     return (
-      <div className="mx-auto max-w-md">
-        <Card>
-          <h1 className="text-2xl font-bold">Verifica tu correo</h1>
-          {created.emailSent ? (
-            <p className="mt-4 text-slate-700" role="status">
-              Hemos enviado un enlace de verificación a <strong>{created.email}</strong>. Ábrelo
-              para activar tu cuenta; caduca en 24 horas. Después podrás iniciar sesión.
-            </p>
-          ) : (
-            <>
-              <div className="mt-4">
-                <Alert tone="info">
-                  Tu cuenta se ha creado, pero el correo de verificación no se ha podido enviar (es
-                  posible que el envío de correo aún no esté configurado). Puedes pedir el reenvío
-                  aquí abajo.
-                </Alert>
-              </div>
-              <ResendVerificationForm initialEmail={created.email} />
-            </>
-          )}
-          <p className="mt-6 text-sm text-slate-600">
-            <Link to="/login" className={linkClass}>
-              Ir a iniciar sesión
-            </Link>
+      <AuthCard
+        icon="mail"
+        tone="success"
+        title="Verifica tu correo"
+        footer={
+          <Link to="/login" className={linkClass}>
+            Ir a iniciar sesión
+          </Link>
+        }
+      >
+        {created.emailSent ? (
+          <p className="text-ink" role="status">
+            Hemos enviado un enlace de verificación a <strong>{created.email}</strong>. Ábrelo para
+            activar tu cuenta; caduca en 24 horas. Después podrás iniciar sesión.
           </p>
-        </Card>
-      </div>
+        ) : (
+          <>
+            <Alert tone="info">
+              Tu cuenta se ha creado, pero el correo de verificación no se ha podido enviar (es
+              posible que el envío de correo aún no esté configurado). Puedes pedir el reenvío aquí
+              abajo.
+            </Alert>
+            <ResendVerificationForm initialEmail={created.email} />
+          </>
+        )}
+      </AuthCard>
     );
   }
 
   return (
-    <div className="mx-auto max-w-md">
-      <Card>
-        <h1 className="text-2xl font-bold">Crear cuenta</h1>
-        <form className="mt-6 space-y-4" noValidate onSubmit={(event) => void submit(event)}>
-          <TextField
-            id="register-email"
-            label="Correo electrónico"
-            type="email"
-            autoComplete="email"
-            required
-            value={email}
-            error={fieldErrors.email}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-          <TextField
-            id="register-password"
-            label="Contraseña"
-            type="password"
-            autoComplete="new-password"
-            required
-            value={password}
-            error={fieldErrors.password}
-            hint={`Mínimo ${PASSWORD_MIN_LENGTH} caracteres. Sin más reglas: una frase larga es una buena contraseña.`}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-
-          {formError !== null && <Alert tone="error">{formError}</Alert>}
-
-          <button type="submit" disabled={submitting} className={`${buttonClass} w-full`}>
-            {submitting ? 'Creando cuenta…' : 'Crear cuenta'}
-          </button>
-        </form>
-
-        <p className="mt-6 text-sm text-slate-600">
+    <AuthCard
+      title="Crear cuenta"
+      description="Empieza a seguir el adiestramiento de tu perro."
+      footer={
+        <>
           ¿Ya tienes cuenta?{' '}
           <Link to="/login" className={linkClass}>
             Iniciar sesión
           </Link>
-        </p>
-      </Card>
-    </div>
+        </>
+      }
+    >
+      <form className="space-y-4" noValidate onSubmit={(event) => void submit(event)}>
+        <TextField
+          id="register-email"
+          label="Correo electrónico"
+          type="email"
+          autoComplete="email"
+          required
+          value={email}
+          error={fieldErrors.email}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+        <PasswordField
+          id="register-password"
+          label="Contraseña"
+          autoComplete="new-password"
+          required
+          value={password}
+          error={fieldErrors.password}
+          hint={`Mínimo ${PASSWORD_MIN_LENGTH} caracteres. Sin más reglas: una frase larga es una buena contraseña.`}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+
+        {formError !== null && <Alert tone="error">{formError}</Alert>}
+
+        <Button
+          type="submit"
+          size="lg"
+          loading={submitting}
+          loadingLabel="Creando cuenta…"
+          className="w-full"
+        >
+          Crear cuenta
+        </Button>
+      </form>
+    </AuthCard>
   );
 };

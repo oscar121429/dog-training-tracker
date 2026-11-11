@@ -1,5 +1,6 @@
 import type {
   ExerciseDifficulty,
+  TrainingStats,
   TrainingLog,
   TrainingLogData,
   TrainingShift,
@@ -60,6 +61,33 @@ export interface TrainingLogRepository {
   findLevelExerciseId(userId: string, levelId: string): Promise<string | null>;
   // true si había una sesión de ese usuario y se eliminó.
   delete(userId: string, logId: string): Promise<boolean>;
+  // Estadísticas agregadas de una mascota del usuario. null si la mascota no es suya (o no existe) o el
+  // ejercicio filtrado no es accesible. Sin registros en el intervalo: listas vacías (nunca ceros).
+  getStats(userId: string, query: TrainingStatsQuery): Promise<TrainingStatsData | null>;
+}
+
+export interface TrainingStatsQuery {
+  petId: string;
+  // Intervalo ya resuelto y validado, ambos extremos incluidos.
+  from: string;
+  to: string;
+  exerciseId?: string;
+  shift?: TrainingShift;
+}
+
+export type TrainingStatsData = Pick<TrainingStats, 'series' | 'weeks'>;
+
+interface StatsPointRow {
+  date: string;
+  average_score: number;
+  score_count: number;
+}
+
+interface StatsWeekRow {
+  week_start: string;
+  active_days: number;
+  score_count: number;
+  average_score: number;
 }
 
 export interface TrainingLogRow {
@@ -260,5 +288,82 @@ export const createTrainingLogRepository = (db: Queryable): TrainingLogRepositor
       logId,
     ]);
     return (result.rowCount ?? 0) > 0;
+  },
+
+  async getStats(userId, query) {
+    // Mismo criterio de acceso que el listado: una mascota o un ejercicio no accesibles son como si no
+    // existieran (null → 404), no una respuesta vacía.
+    const pet = await db.query('SELECT 1 FROM pets WHERE id = $2 AND user_id = $1', [
+      userId,
+      query.petId,
+    ]);
+    if (pet.rowCount !== 1) return null;
+    if (query.exerciseId !== undefined) {
+      const exercise = await db.query(
+        'SELECT 1 FROM exercises WHERE id = $2 AND (user_id IS NULL OR user_id = $1)',
+        [userId, query.exerciseId],
+      );
+      if (exercise.rowCount !== 1) return null;
+    }
+
+    // Condiciones fijas del código; los valores van siempre como parámetros. Solo cuentan registros con
+    // puntuación (el 0 es una puntuación real y cuenta; un registro sin puntuación no es un 0). La
+    // columna es NOT NULL con CHECK 0-4: la condición es una barrera más, no un filtro habitual.
+    const conditions = [
+      't.user_id = $1',
+      't.pet_id = $2',
+      't.trained_on >= $3::date',
+      't.trained_on <= $4::date',
+      't.score IS NOT NULL',
+    ];
+    const values: unknown[] = [userId, query.petId, query.from, query.to];
+    if (query.exerciseId !== undefined) {
+      values.push(query.exerciseId);
+      conditions.push(`t.exercise_id = $${values.length}`);
+    }
+    if (query.shift !== undefined) {
+      values.push(query.shift);
+      conditions.push(`t.shift = $${values.length}`);
+    }
+    const where = conditions.join(' AND ');
+
+    // Evolución: un punto por día con puntuaciones. Los días sin registros no aparecen.
+    const series = await db.query<StatsPointRow>(
+      `SELECT to_char(t.trained_on, 'YYYY-MM-DD') AS date,
+              ROUND(AVG(t.score), 2)::float8 AS average_score,
+              COUNT(*)::int AS score_count
+       FROM training_logs t
+       WHERE ${where}
+       GROUP BY t.trained_on
+       ORDER BY t.trained_on ASC`,
+      values,
+    );
+    // Resumen semanal (lunes a domingo): trained_on es una fecha de calendario (Europe/Madrid), así que
+    // date_trunc('week') sobre ella no depende de ninguna zona horaria.
+    const weeks = await db.query<StatsWeekRow>(
+      `SELECT to_char(date_trunc('week', t.trained_on), 'YYYY-MM-DD') AS week_start,
+              COUNT(DISTINCT t.trained_on)::int AS active_days,
+              COUNT(*)::int AS score_count,
+              ROUND(AVG(t.score), 2)::float8 AS average_score
+       FROM training_logs t
+       WHERE ${where}
+       GROUP BY date_trunc('week', t.trained_on)
+       ORDER BY date_trunc('week', t.trained_on) ASC`,
+      values,
+    );
+
+    return {
+      series: series.rows.map((row) => ({
+        date: row.date,
+        averageScore: row.average_score,
+        scoreCount: row.score_count,
+      })),
+      weeks: weeks.rows.map((row) => ({
+        weekStart: row.week_start,
+        activeDays: row.active_days,
+        scoreCount: row.score_count,
+        averageScore: row.average_score,
+      })),
+    };
   },
 });

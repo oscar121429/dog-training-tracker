@@ -1,96 +1,172 @@
-import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { Pet } from '@dog-training/shared';
-import { useAuth } from '../auth/AuthContext';
 import { useRemote } from '../auth/useRemote';
+import { Button, ButtonLink } from '../components/Button';
+import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/icons';
+import { LoadingState, Skeleton } from '../components/Loading';
+import { PetAvatar } from '../components/PetAvatar';
+import { PetDeleteControl } from '../components/PetDeleteControl';
+import { PetPhotoField } from '../components/PetPhotoField';
 import { TrainingHistory } from '../components/TrainingHistory';
-import { Alert, Card, buttonClass, secondaryButtonClass } from '../components/ui';
+import { Alert, focusRingClass } from '../components/ui';
 import { formatBirthDate, formatSex, formatWeight } from '../lib/petFormat';
-import { deletePet, getPet } from '../services/pets';
+import { usePetPhoto } from '../pets/usePetPhoto';
+import { getPet } from '../services/pets';
+
+// Ficha de una mascota (/app/mascotas/:petId): cabecera con avatar (provisional: huella), nombre y datos
+// principales, accesos a Entrenar, al plan, a Historial y a Estadísticas, y las acciones de editar y
+// eliminar. Solo muestra los campos que existen: raza, sexo, fecha de nacimiento, peso y observaciones.
+// Al entrar aquí esta mascota pasa a ser la activa (pets/ActivePet.tsx), así que «Estadísticas» la abre.
 
 const NOT_SET = 'No indicado';
 
 const Detail = ({ label, value }: { label: string; value: string | null }) => (
   <div>
-    <dt className="text-sm font-medium text-slate-500">{label}</dt>
-    <dd className={value === null ? 'mt-1 text-slate-400' : 'mt-1 text-slate-900'}>
+    <dt className="text-sm font-medium text-ink-muted">{label}</dt>
+    <dd className={value === null ? 'mt-1 text-ink-muted' : 'mt-1 font-medium text-ink'}>
       {value ?? NOT_SET}
     </dd>
   </div>
 );
 
-type DeleteState = 'idle' | 'confirming' | 'deleting' | 'error';
+const backLinkClass = `inline-flex items-center gap-1 rounded-sm text-sm font-medium text-ink-muted hover:text-ink ${focusRingClass}`;
 
-const DeletePanel = ({ pet }: { pet: Pet }) => {
-  const { state, refresh } = useAuth();
+const quickLinkClass = `inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-brand-800 hover:bg-brand-50 ${focusRingClass}`;
+
+const PetDetailContent = ({ pet }: { pet: Pet }) => {
   const navigate = useNavigate();
-  const [deleteState, setDeleteState] = useState<DeleteState>('idle');
-
-  const confirmDelete = async () => {
-    if (state.status !== 'authenticated') return;
-    setDeleteState('deleting');
-    const outcome = await deletePet(state.session.csrfToken, pet.id);
-    if (outcome.kind === 'ok' || outcome.kind === 'not_found') {
-      navigate('/app/mascotas', { replace: true });
-    } else if (outcome.kind === 'unauthenticated') {
-      refresh();
-    } else {
-      setDeleteState('error');
-    }
-  };
-
-  if (deleteState === 'idle') {
-    return (
-      <button
-        type="button"
-        onClick={() => setDeleteState('confirming')}
-        className="inline-flex items-center justify-center rounded-lg border border-red-300 bg-white px-4 py-2.5 font-semibold text-red-700 transition hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700"
-      >
-        Eliminar mascota
-      </button>
-    );
-  }
+  const location = useLocation();
+  const { photoUrl, save, remove } = usePetPhoto(pet.id, pet.photoUrl);
+  // Tras crear la mascota con una fotografía que no se pudo subir (ver PetFormPage).
+  const photoFailed = (location.state as { photoFailed?: boolean } | null)?.photoFailed === true;
 
   return (
-    <div
-      role="alertdialog"
-      aria-labelledby="delete-title"
-      aria-describedby="delete-description"
-      className="rounded-xl border border-red-200 bg-red-50 p-4"
-    >
-      <h2 id="delete-title" className="font-semibold text-red-900">
-        ¿Eliminar a {pet.name}?
-      </h2>
-      <p id="delete-description" className="mt-1 text-sm text-red-900">
-        Se borrarán sus datos de forma permanente y también todo su historial de entrenamientos.
-        Esta acción no se puede deshacer.
-      </p>
-      {deleteState === 'error' && (
-        <div className="mt-3">
-          <Alert tone="error">No hemos podido eliminar la mascota. Inténtalo de nuevo.</Alert>
-        </div>
+    <>
+      {photoFailed && (
+        <Alert tone="info">
+          La mascota se ha guardado, pero no hemos podido subir la fotografía. Puedes añadirla de
+          nuevo desde aquí abajo.
+        </Alert>
       )}
-      <div className="mt-4 flex flex-col-reverse gap-3 sm:flex-row">
-        <button
-          type="button"
-          autoFocus
-          disabled={deleteState === 'deleting'}
-          onClick={() => setDeleteState('idle')}
-          className={secondaryButtonClass}
-        >
-          Cancelar
-        </button>
-        <button
-          type="button"
-          disabled={deleteState === 'deleting'}
-          onClick={() => void confirmDelete()}
-          className="inline-flex items-center justify-center rounded-lg bg-red-700 px-4 py-2.5 font-semibold text-white transition hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {deleteState === 'deleting' ? 'Eliminando…' : 'Sí, eliminar'}
-        </button>
-      </div>
-    </div>
+      <section
+        aria-label={`Ficha de ${pet.name}`}
+        className="rounded-2xl border border-line bg-surface p-5 shadow-sm sm:p-6"
+      >
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-1 items-center gap-4 sm:gap-5">
+            <PetAvatar name={pet.name} photoUrl={photoUrl} size="xl" className="max-sm:size-16" />
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold tracking-tight break-words text-ink sm:text-3xl">
+                {pet.name}
+              </h1>
+              <p className="mt-0.5 text-ink-muted">
+                {[pet.breed, formatSex(pet.sex), formatWeight(pet.weightKg)]
+                  .filter(Boolean)
+                  .join(' · ') || 'Sin más datos'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <ButtonLink
+              to={`/app/entrenar/${encodeURIComponent(pet.id)}`}
+              leading={<Icon name="activity" className="size-5" />}
+            >
+              Entrenar
+            </ButtonLink>
+            <ButtonLink variant="secondary" to={`/app/mascotas/${pet.id}/plan`}>
+              Editar plan
+            </ButtonLink>
+            <ButtonLink variant="secondary" to={`/app/mascotas/${pet.id}/editar`}>
+              Editar
+            </ButtonLink>
+          </div>
+        </div>
+        <div className="mt-5 flex flex-wrap gap-1 border-t border-line pt-4">
+          <Link to="/app/historial" className={quickLinkClass}>
+            <Icon name="clock" className="size-4" />
+            Historial
+          </Link>
+          <Link to="/app/estadisticas" className={quickLinkClass}>
+            <Icon name="chart" className="size-4" />
+            Estadísticas
+          </Link>
+        </div>
+      </section>
+
+      <section
+        aria-labelledby="pet-photo-title"
+        className="rounded-2xl border border-line bg-surface p-5 shadow-sm sm:p-6"
+      >
+        <h2 id="pet-photo-title" className="mb-4 text-lg font-semibold text-ink">
+          Fotografía de {pet.name}
+        </h2>
+        <PetPhotoField
+          name={pet.name}
+          photoUrl={photoUrl}
+          onSave={save}
+          onRemove={remove}
+          note="Se guarda al confirmar el encuadre."
+        />
+      </section>
+
+      <section
+        aria-labelledby="pet-data-title"
+        className="rounded-2xl border border-line bg-surface p-5 shadow-sm sm:p-6"
+      >
+        <h2 id="pet-data-title" className="text-lg font-semibold text-ink">
+          Datos de {pet.name}
+        </h2>
+        <dl className="mt-4 grid gap-5 sm:grid-cols-2">
+          <Detail label="Raza" value={pet.breed} />
+          <Detail label="Sexo" value={formatSex(pet.sex)} />
+          <Detail label="Fecha de nacimiento" value={formatBirthDate(pet.birthDate)} />
+          <Detail label="Peso" value={formatWeight(pet.weightKg)} />
+          <div className="sm:col-span-2">
+            <dt className="text-sm font-medium text-ink-muted">Observaciones</dt>
+            <dd
+              className={`mt-1 whitespace-pre-wrap break-words ${
+                pet.notes === null ? 'text-ink-muted' : 'font-medium text-ink'
+              }`}
+            >
+              {pet.notes ?? NOT_SET}
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="pet-history-title" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="pet-history-title" className="text-lg font-semibold text-ink">
+            Historial de entrenamientos
+          </h2>
+          <ButtonLink to={`/app/historial/nueva?mascota=${encodeURIComponent(pet.id)}`}>
+            Registrar sesión
+          </ButtonLink>
+        </div>
+        <TrainingHistory
+          petId={pet.id}
+          returnTo={`/app/mascotas/${pet.id}`}
+          emptyText={`Todavía no has registrado ninguna sesión de ${pet.name}.`}
+        />
+      </section>
+
+      <section
+        aria-labelledby="pet-danger-title"
+        className="rounded-2xl border border-red-200 bg-surface p-5 sm:p-6"
+      >
+        <h2 id="pet-danger-title" className="text-lg font-semibold text-ink">
+          Eliminar mascota
+        </h2>
+        <p className="mt-1 mb-4 text-sm text-ink-muted">
+          Se borran sus datos y todo su historial de entrenamientos. No se puede deshacer.
+        </p>
+        <PetDeleteControl
+          pet={pet}
+          onDeleted={() => navigate('/app/mascotas', { replace: true })}
+        />
+      </section>
+    </>
   );
 };
 
@@ -99,102 +175,39 @@ export const PetDetailPage = () => {
   const { state, reload } = useRemote(() => getPet(petId), petId);
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
-      <Link to="/app/mascotas" className="text-sm font-medium text-slate-600 hover:text-slate-900">
-        ← Mis mascotas
+    <div className="mx-auto max-w-3xl space-y-6">
+      <Link to="/app/mascotas" className={backLinkClass}>
+        <span aria-hidden="true">←</span> Mis mascotas
       </Link>
 
       {state.status === 'loading' && (
-        <p className="py-10 text-center text-slate-600" role="status">
-          Cargando la mascota…
-        </p>
+        <div className="space-y-4">
+          <LoadingState label="Cargando la mascota…" />
+          <Skeleton className="h-48 w-full rounded-2xl" />
+        </div>
       )}
 
       {state.status === 'not_found' && (
-        <Card>
-          <h1 className="text-xl font-semibold">Mascota no encontrada</h1>
-          <p className="mt-2 text-slate-600">Esta mascota no existe o ya se ha eliminado.</p>
-          <Link to="/app/mascotas" className={`${buttonClass} mt-4`}>
-            Ver mis mascotas
-          </Link>
-        </Card>
+        <EmptyState
+          icon="paw"
+          headingAs="h1"
+          titleId="pet-not-found"
+          title="Mascota no encontrada"
+          description="Esta mascota no existe o ya se ha eliminado."
+          action={<ButtonLink to="/app/mascotas">Ver mis mascotas</ButtonLink>}
+        />
       )}
 
       {state.status === 'error' && (
         <div className="space-y-4">
           <Alert tone="error">No hemos podido cargar la mascota. Inténtalo de nuevo.</Alert>
-          <button type="button" onClick={reload} className={secondaryButtonClass}>
+          <Button variant="secondary" onClick={reload}>
             Reintentar
-          </button>
+          </Button>
         </div>
       )}
 
-      {state.status === 'ready' && (
-        <>
-          <Card>
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex min-w-0 items-center gap-4">
-                <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-emerald-50 text-emerald-700">
-                  <Icon name="paw" className="size-7" />
-                </span>
-                <h1 className="truncate text-2xl font-bold tracking-tight">{state.data.name}</h1>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Link
-                  to={`/app/entrenar/${encodeURIComponent(state.data.id)}`}
-                  className={buttonClass}
-                >
-                  Entrenar
-                </Link>
-                <Link to={`/app/mascotas/${state.data.id}/plan`} className={secondaryButtonClass}>
-                  Editar plan
-                </Link>
-                <Link to={`/app/mascotas/${state.data.id}/editar`} className={secondaryButtonClass}>
-                  Editar
-                </Link>
-              </div>
-            </div>
-
-            <dl className="mt-6 grid gap-5 sm:grid-cols-2">
-              <Detail label="Raza" value={state.data.breed} />
-              <Detail label="Sexo" value={formatSex(state.data.sex)} />
-              <Detail label="Fecha de nacimiento" value={formatBirthDate(state.data.birthDate)} />
-              <Detail label="Peso" value={formatWeight(state.data.weightKg)} />
-              <div className="sm:col-span-2">
-                <dt className="text-sm font-medium text-slate-500">Observaciones</dt>
-                <dd
-                  className={`mt-1 whitespace-pre-wrap break-words ${
-                    state.data.notes === null ? 'text-slate-400' : 'text-slate-900'
-                  }`}
-                >
-                  {state.data.notes ?? NOT_SET}
-                </dd>
-              </div>
-            </dl>
-          </Card>
-
-          <section aria-labelledby="pet-history-title" className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 id="pet-history-title" className="text-lg font-semibold">
-                Historial de entrenamientos
-              </h2>
-              <Link
-                to={`/app/historial/nueva?mascota=${encodeURIComponent(state.data.id)}`}
-                className={buttonClass}
-              >
-                Registrar sesión
-              </Link>
-            </div>
-            <TrainingHistory
-              petId={state.data.id}
-              returnTo={`/app/mascotas/${state.data.id}`}
-              emptyText={`Todavía no has registrado ninguna sesión de ${state.data.name}.`}
-            />
-          </section>
-
-          <DeletePanel pet={state.data} />
-        </>
-      )}
+      {state.status === 'ready' && <PetDetailContent pet={state.data} />}
     </div>
   );
 };

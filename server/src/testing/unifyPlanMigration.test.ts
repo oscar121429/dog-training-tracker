@@ -21,11 +21,13 @@ const UP_CODE = code(UP).trim();
 const DOWN_CODE = code(DOWN).trim();
 
 describe('migración unify-plan-across-shifts: ordenación', () => {
-  it('es la más reciente y posterior a la de los turnos', () => {
+  it('es posterior a la de los turnos y anterior a la de las fotografías', () => {
     const files = readdirSync(MIGRATIONS_DIR)
       .filter((name) => name.endsWith('.sql'))
       .sort();
-    expect(files.at(-1)).toBe(FILE);
+    expect(files.indexOf(FILE)).toBeGreaterThanOrEqual(0);
+    // Migraciones posteriores (fotografías de mascotas) pueden venir después.
+    expect(files.filter((name) => name > FILE)).toEqual(['1793800000000_create-pet-photos.sql']);
     expect(files.indexOf('1793600000000_add-training-shifts.sql')).toBeGreaterThanOrEqual(0);
     expect(files.indexOf('1793600000000_add-training-shifts.sql')).toBeLessThan(
       files.indexOf(FILE),
@@ -38,7 +40,7 @@ describe('migración unify-plan-across-shifts: ordenación', () => {
       .map((name) => Number(name.split('_')[0]));
     const own = Number(FILE.split('_')[0]);
     expect(Number.isInteger(own)).toBe(true);
-    expect(Math.max(...stamps)).toBe(own);
+    expect(Math.max(...stamps.filter((stamp) => stamp <= own))).toBe(own);
     expect(stamps.filter((stamp) => stamp === own)).toHaveLength(1);
   });
 

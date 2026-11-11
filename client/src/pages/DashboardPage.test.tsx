@@ -1,18 +1,29 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatToday, greetingFor } from '../components/AppShell';
 import * as authService from '../services/auth';
 import * as petsService from '../services/pets';
+import * as statsService from '../services/stats';
+import * as logsService from '../services/trainingLogs';
 import { PET, PRIVATE_TEXT, SESSION, renderApp } from '../testing/helpers';
 
 vi.mock('../services/auth');
 vi.mock('../services/pets');
+vi.mock('../services/stats');
+vi.mock('../services/trainingLogs');
 const service = vi.mocked(authService);
 const pets = vi.mocked(petsService);
+const stats = vi.mocked(statsService);
+const logs = vi.mocked(logsService);
 
 beforeEach(() => {
   pets.listPets.mockResolvedValue({ kind: 'ok', data: [] });
+  stats.getPetStats.mockResolvedValue({ kind: 'ok', data: EMPTY_STATS });
+  logs.listTrainingLogs.mockResolvedValue({
+    kind: 'ok',
+    data: { trainingLogs: [], nextCursor: null },
+  });
   service.fetchSession.mockResolvedValue({ kind: 'authenticated', session: SESSION });
 });
 
@@ -21,10 +32,13 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-const PENDING = ['Estadísticas'];
+// Entradas del menú sin enlace (todavía no hay ninguna: Estadísticas ya existe).
+const PENDING: string[] = [];
+
+const EMPTY_STATS = { from: '2026-10-05', to: '2026-11-04', series: [], weeks: [] };
 
 describe('Dashboard', () => {
-  it('muestra la navegación: Inicio, Mis mascotas, Entrenar, Ejercicios e Historial son enlaces; el resto figura como pendiente', async () => {
+  it('muestra la navegación: Inicio, Mis mascotas, Entrenar, Ejercicios, Historial y Estadísticas son enlaces', async () => {
     renderApp('/app');
     const nav = await screen.findByRole('navigation', { name: 'Navegación de la aplicación' });
 
@@ -43,6 +57,9 @@ describe('Dashboard', () => {
     expect(within(nav).getByRole('link', { name: 'Historial' }).getAttribute('href')).toBe(
       '/app/historial',
     );
+    expect(within(nav).getByRole('link', { name: 'Estadísticas' }).getAttribute('href')).toBe(
+      '/app/estadisticas',
+    );
     for (const label of PENDING) {
       expect(within(nav).queryByRole('link', { name: label })).toBeNull();
       const item = within(nav).getByText(label).closest('[aria-disabled="true"]');
@@ -55,65 +72,51 @@ describe('Dashboard', () => {
     renderApp('/app');
     await screen.findByText(PRIVATE_TEXT);
 
-    // Mascotas sí tiene datos reales (0 porque no hay ninguna); sesiones y progreso, no.
+    // Sin mascotas: estado vacío con la acción de añadir la primera; actividad y progreso, sin cifras.
     expect(await screen.findByText('Todavía no hay mascotas registradas.')).toBeTruthy();
-    expect(screen.getByText('0')).toBeTruthy();
-    expect(screen.getByText('Aún no hay sesiones registradas.')).toBeTruthy();
-    expect(screen.getByText('Sin datos de progreso todavía.')).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: /Añadir mi primera mascota/ }).getAttribute('href'),
+    ).toBe('/app/mascotas/nueva');
+    expect(screen.getAllByText('Añade una mascota para ver su actividad.')).toHaveLength(3);
     expect(screen.getByText('Todavía no hay actividad')).toBeTruthy();
     expect(screen.getAllByLabelText('Sin datos')).toHaveLength(2);
+    // Sin mascotas no se pide ninguna estadística ni actividad.
+    expect(stats.getPetStats).not.toHaveBeenCalled();
+    expect(logs.listTrainingLogs).not.toHaveBeenCalled();
   });
 
-  it('los accesos a añadir mascota y registrar sesión son reales; el perfil sigue deshabilitado', async () => {
+  it('los accesos rápidos son enlaces reales', async () => {
     renderApp('/app');
     await screen.findByText(PRIVATE_TEXT);
 
-    expect(screen.getByRole('link', { name: /Añadir una mascota/ }).getAttribute('href')).toBe(
+    const quick = within(screen.getByRole('region', { name: 'Accesos rápidos' }));
+    expect(quick.getByRole('link', { name: 'Añadir una mascota' }).getAttribute('href')).toBe(
       '/app/mascotas/nueva',
     );
-    expect(screen.getByRole('link', { name: /Registrar una sesión/ }).getAttribute('href')).toBe(
-      '/app/historial/nueva',
+    expect(quick.getByRole('link', { name: 'Entrenar' }).getAttribute('href')).toBe(
+      '/app/entrenar',
     );
-    expect(screen.queryByRole('button', { name: /Registrar una sesión/ })).toBeNull();
-    expect((screen.getByRole('button', { name: /Mi perfil/ }) as HTMLButtonElement).disabled).toBe(
-      true,
+    expect(quick.getByRole('link', { name: 'Historial' }).getAttribute('href')).toBe(
+      '/app/historial',
+    );
+    expect(quick.getByRole('link', { name: 'Estadísticas' }).getAttribute('href')).toBe(
+      '/app/estadisticas',
     );
   });
 
-  it('muestra saludo, fecha y el usuario autenticado en la cabecera', async () => {
+  it('la cabecera muestra la fecha, y la cuenta está en la barra lateral', async () => {
     renderApp('/app');
     await screen.findByText(PRIVATE_TEXT);
 
-    expect(screen.getByText(/^(Buenos días|Buenas tardes|Buenas noches)$/)).toBeTruthy();
     expect(screen.getByText(formatToday(new Date()))).toBeTruthy();
     expect(screen.getByText(SESSION.user.email)).toBeTruthy();
-  });
-
-  it('el menú móvil se abre, enlaza y se cierra con Escape', async () => {
-    renderApp('/app');
-    await screen.findByText(PRIVATE_TEXT);
-    expect(screen.getAllByRole('navigation', { name: 'Navegación de la aplicación' })).toHaveLength(
-      1,
-    );
-
-    const open = screen.getByRole('button', { name: 'Abrir menú' });
-    expect(open.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(open);
-    expect(screen.getAllByRole('navigation', { name: 'Navegación de la aplicación' })).toHaveLength(
-      2,
-    );
-    expect(screen.getByRole('button', { name: 'Abrir menú' }).getAttribute('aria-expanded')).toBe(
-      'true',
-    );
-
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.getAllByRole('navigation', { name: 'Navegación de la aplicación' })).toHaveLength(
-      1,
-    );
+    // El saludo ya no está en la cabecera; el menú móvil (hamburguesa) tampoco existe.
+    expect(screen.queryByText(/^(Buenos días|Buenas tardes|Buenas noches)$/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Abrir menú' })).toBeNull();
   });
 
   it('una subruta privada desconocida vuelve al inicio, sin salir de la zona protegida', async () => {
-    renderApp('/app/estadisticas');
+    renderApp('/app/no-existe');
     expect(await screen.findByText(PRIVATE_TEXT)).toBeTruthy();
   });
 });
@@ -125,21 +128,28 @@ describe('contador de mascotas', () => {
       data: [PET, { ...PET, id: PET.id.replace('5', '6') }],
     });
     renderApp('/app');
-    expect(await screen.findByText('2 mascotas registradas.')).toBeTruthy();
-    expect(screen.getByText('2')).toBeTruthy();
+    // El recuento está en la tarjeta de la mascota activa, con el enlace a Mis mascotas.
+    expect(await screen.findByText(/^2 mascotas registradas./)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Ver mis mascotas' }).getAttribute('href')).toBe(
+      '/app/mascotas',
+    );
   });
 
   it('con una sola mascota usa el singular', async () => {
     pets.listPets.mockResolvedValue({ kind: 'ok', data: [PET] });
     renderApp('/app');
-    expect(await screen.findByText('1 mascota registrada.')).toBeTruthy();
+    expect(await screen.findByText(/^1 mascota registrada./)).toBeTruthy();
   });
 
   it('si no se pueden cargar, no inventa un número', async () => {
     pets.listPets.mockResolvedValue({ kind: 'error' });
     renderApp('/app');
-    expect(await screen.findByText('No hemos podido cargar tus mascotas.')).toBeTruthy();
-    expect(screen.getAllByLabelText('Sin datos')).toHaveLength(3);
+    expect(
+      (await screen.findAllByText('No hemos podido cargar tus mascotas.')).length,
+    ).toBeGreaterThan(0);
+    // Actividad y progreso, sin cifras inventadas; la tarjeta principal ofrece reintentar.
+    expect(screen.getAllByLabelText('Sin datos')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy();
   });
 });
 

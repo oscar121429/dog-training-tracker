@@ -23,6 +23,8 @@ export const API_ERROR_CODES = {
   shiftDisabled: 'SHIFT_DISABLED',
   exerciseNotInPlan: 'EXERCISE_NOT_IN_PLAN',
   planLimitReached: 'PLAN_LIMIT_REACHED',
+  // Fotografía de mascota con contenido no válido (formato, tamaño, dimensiones; HTTP 400).
+  invalidImage: 'INVALID_IMAGE',
 } as const;
 
 // Detalle de un error de validación: la ruta del campo ("email", "password"; vacía si afecta al

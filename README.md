@@ -1,6 +1,6 @@
 # Dog Training App
 
-Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). Está implementada la **planificación diaria por turnos**: un plan común de hasta 30 ejercicios por mascota, cuatro turnos (Casa, Mañana, Tarde y Noche) con estado y puntuaciones independientes, el **editor del plan** (`/app/mascotas/:petId/plan`) y la pantalla **«Entrenar»** (`/app/entrenar`), donde se puntúa cada ejercicio por turno y fecha (hoy y los 30 días anteriores). Hay un acceso «Entrenar» en el menú y en la ficha de cada mascota. Las pantallas del plan y de «Entrenar» están probadas con tests unitarios y, el 4 de noviembre de 2026, se verificaron **manualmente en un navegador real** contra `dogapp_dev` (E8 completada funcionalmente; ver «Verificación manual (E8)»); sus migraciones (`add-training-shifts` y `unify-plan-across-shifts`) ya están aplicadas en `dogapp_dev` y en `dogapp_test` (ver «Migraciones» y `docs/roadmap.md`). Quedan el panel de progreso (Fase 5) y la preparación para producción (Fase 6).
+Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap y parte de la Fase 5 (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). Está implementada la **planificación diaria por turnos**: un plan común de hasta 30 ejercicios por mascota, cuatro turnos (Casa, Mañana, Tarde y Noche) con estado y puntuaciones independientes, el **editor del plan** (`/app/mascotas/:petId/plan`) y la pantalla **«Entrenar»** (`/app/entrenar`), donde se puntúa cada ejercicio por turno y fecha (hoy y los 30 días anteriores). Hay un acceso «Entrenar» en el menú y en la ficha de cada mascota. Las pantallas del plan y de «Entrenar» están probadas con tests unitarios y, el 4 de noviembre de 2026, se verificaron **manualmente en un navegador real** contra `dogapp_dev` (E8 completada funcionalmente; ver «Verificación manual (E8)»); sus migraciones (`add-training-shifts` y `unify-plan-across-shifts`) ya están aplicadas en `dogapp_dev` y en `dogapp_test` (ver «Migraciones» y `docs/roadmap.md`). La **Fase 5 (panel de progreso) está en curso**: ya existen la página **«Estadísticas»** (`/app/estadisticas`, con la evolución de las puntuaciones de 0 a 4 y un resumen semanal por mascota y ejercicio, calculados solo con registros reales; API `GET /api/pets/:petId/stats`) y un **Inicio** con la actividad, el progreso y los últimos entrenamientos de la mascota elegida. Ambas pantallas están probadas con tests unitarios (la agregación SQL, además, con un test de integración contra `dogapp_test`) y **no se han verificado a mano en un navegador**. Las mascotas pueden tener una **fotografía de perfil** (ver «Fotografías de las mascotas»). Quedan por decidir otras métricas del panel (ver `docs/roadmap.md`) y la preparación para producción (Fase 6).
 
 ## Requisitos
 
@@ -174,6 +174,43 @@ de ejercicios sembrado por la migración). Algunas pruebas revierten y vuelven a
 modo que los identificadores y fechas de `pgmigrations` cambian entre ejecuciones. Nunca se ejecuta
 contra `dogapp_dev`.
 
+## Fotografías de las mascotas
+
+Cada mascota puede tener una fotografía de perfil (una por mascota). Se muestra en el Inicio, el selector de
+mascota de la cabecera, el listado, la ficha y los formularios de alta y edición (componente `PetAvatar`);
+sin fotografía, o si la imagen no carga, se ve el avatar predeterminado (huella o inicial).
+
+- **Formatos y tamaño:** JPEG, PNG y WebP; como máximo **512 KB** y cuadrada (entre 64 y 1024 px de lado).
+- **En el navegador (móvil primero):** «Añadir/Cambiar fotografía» abre el selector del sistema (cámara,
+  galería o archivos) y, en pantallas táctiles, «Hacer foto» abre directamente la cámara. La imagen se abre
+  en un recorte cuadrado: se arrastra con un dedo, se amplía con dos dedos o con el control de zoom (también
+  rueda del ratón y teclado), con vista previa en directo. Al confirmar, el navegador genera con Canvas un
+  JPEG de 512 × 512 px (calidad ajustada para quedar bajo 512 KB), con la orientación EXIF ya aplicada y sin
+  metadatos. No hay dependencias nuevas.
+- **Almacenamiento:** en PostgreSQL, en la tabla independiente `pet_photos` (no hay almacenamiento externo).
+  Las respuestas de mascotas solo llevan `photoUrl`; la imagen se pide aparte.
+- **API** (todas exigen sesión; PUT y DELETE, además, token CSRF y `Origin`):
+  - `GET /api/pets/:petId/photo`: devuelve la imagen. 404 si no hay fotografía o la mascota no es de la persona.
+  - `PUT /api/pets/:petId/photo`: crea o reemplaza. Cuerpo **binario** con `Content-Type` `image/jpeg`,
+    `image/png` o `image/webp` (no JSON ni base64). Responde `{ "photoUrl": "…?v=<versión>" }`. 400
+    `INVALID_IMAGE` (formato, dimensiones, no cuadrada), 413 (más de 512 KB), 415 (tipo declarado no admitido).
+  - `DELETE /api/pets/:petId/photo`: elimina (204); 404 si no había.
+    El servidor no se fía del tipo declarado: comprueba la firma del formato y las dimensiones reales, y guarda
+    la imagen **sin metadatos** (EXIF/GPS, XMP, comentarios). Detalle en `docs/architecture.md`.
+
+### Estado de la verificación de las fotografías
+
+- Probadas con tests unitarios (2826 en total en el proyecto) y con **18 tests de integración contra
+  `dogapp_test`** (subir, consultar, sustituir, eliminar, aislamiento, validación, restricciones de la tabla,
+  `ON DELETE CASCADE`, ETag y caché); la suite de integración completa (473 tests) pasa en `dogapp_test`.
+- La migración `create-pet-photos` **se ha ejecutado y validado solo en `dogapp_test`**. **No está aplicada
+  en `dogapp_dev`**: hasta aplicarla (con autorización expresa, copia de seguridad y la API parada), la API
+  contra `dogapp_dev` fallará al listar mascotas.
+- Las capturas visuales del recorte y de las pantallas se hicieron con **datos simulados** (navegador de
+  escritorio sin cabeza y una API falsa), sin base de datos. Los gestos táctiles se simularon con eventos
+  táctiles: **no se ha probado con un teléfono físico** (ni con su cámara real ni con fotos reales de móvil),
+  y **no se ha hecho una validación visual contra `dogapp_dev`**.
+
 ## Correo de verificación
 
 El registro crea la cuenta **sin verificar** y envía un correo con un enlace
@@ -241,8 +278,14 @@ Migraciones actuales:
     el estado de los turnos.
   - Su `down` no destruye datos, pero es **aproximado**: copia la lista común, con su orden, a los cuatro
     turnos.
-- **Estado de las bases de datos:** `dogapp_dev` y `dogapp_test` tienen aplicadas todas las migraciones
-  (8). El 4 de noviembre de 2026 se migró `dogapp_dev` con una copia de seguridad previa y un ensayo en
+- `1793800000000_create-pet-photos`: **aplicada solo en `dogapp_test`; pendiente en `dogapp_dev`**. Crea la
+  tabla `pet_photos` (migración **aditiva**: no toca `pets` ni ningún dato): una fila por mascota
+  (`pet_id` es la clave primaria), FK compuesta `(pet_id, user_id)` hacia `pets (id, user_id)` con
+  `ON DELETE CASCADE`, `CHECK` de tipo (JPEG, PNG, WebP), tamaño (≤ 512 KB y igual a la longitud real de
+  los datos) y dimensiones (64–1024 px, cuadrada) e índice por usuario. Su `down` se niega a revertir si
+  hay fotografías.
+- **Estado de las bases de datos:** `dogapp_dev` tiene aplicadas 8 migraciones (todas salvo
+  `create-pet-photos`) y `dogapp_test`, las 9. El 4 de noviembre de 2026 se migró `dogapp_dev` con una copia de seguridad previa y un ensayo en
   `dogapp_test`: los registros existentes quedaron con `shift = NULL` y cada mascota con sus cuatro turnos
   activos y un plan vacío. Cuando una base de desarrollo tiene planes o puntuaciones por turno, el `down`
   de `add-training-shifts` se niega a revertir (protege los datos): la vía de retorno es una copia de
@@ -253,7 +296,11 @@ Migraciones actuales:
   `dogapp_test` con `npm run migrate:up:test` y después `npm run test:int` (la base de pruebas es
   desechable y no debe contener copias de datos reales; para ensayar con datos reales, usa una base aparte
   creada y marcada a propósito); revisar; y solo entonces `npm run migrate:up` con la API parada. Para volver atrás en
-  pruebas: `npm run migrate:down:test` (revierte solo la última).
+  pruebas: `npm run migrate:down:test` (revierte solo la última). `node-pg-migrate` comprueba el orden de
+  las migraciones también al revertir: no se puede aplicar ni revertir una migración mientras falte una
+  anterior en el registro. Los tests de migración que revierten y reaplican una concreta usan
+  `server/src/testing/migrationOrder.ts` (revierte antes las posteriores y restaura todas, también si el
+  test falla), así que no dependen de ser la última migración.
 
 ## Seguridad
 

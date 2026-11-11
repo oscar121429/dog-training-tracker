@@ -1,44 +1,57 @@
 import { Link, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useSignOut } from '../auth/useSignOut';
-import { linkClass, secondaryButtonClass } from './ui';
+import { BrandLogo } from './BrandLogo';
+import { Button, ButtonLink } from './Button';
+import { focusRingClass } from './ui';
 
-// Marco de las páginas públicas: cabecera con la marca (solo texto: el logotipo oficial aún no está en
-// el proyecto) y navegación según el estado de la sesión. La zona privada usa AppShell.
+// Marco de las páginas públicas (portada, inicio de sesión, registro y verificación del correo): cabecera
+// con la marca (símbolo provisional: el espacio del logotipo definitivo está en BrandLogo.tsx) y la
+// navegación según el estado de la sesión, enlace «Saltar al contenido» para el teclado y pie. La zona
+// privada usa AppShell.
 export const Layout = () => {
   const { state } = useAuth();
   const { closing, failed, run } = useSignOut();
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <Link to="/" className="text-lg font-bold tracking-tight">
-            Evolución Canina
+    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+      <a
+        href="#contenido"
+        className={`sr-only rounded-lg bg-surface px-4 py-2 font-semibold shadow-md focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 ${focusRingClass}`}
+      >
+        Saltar al contenido
+      </a>
+
+      <header className="border-b border-line bg-surface">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <Link to="/" className={`rounded-lg ${focusRingClass}`}>
+            <BrandLogo />
           </Link>
-          <nav aria-label="Principal" className="flex flex-wrap items-center gap-4 text-sm">
+          <nav aria-label="Principal" className="flex items-center gap-2">
             {state.status === 'authenticated' ? (
               <>
-                <Link to="/app" className={linkClass}>
+                <ButtonLink to="/app" size="sm" className="whitespace-nowrap">
                   Mi panel
-                </Link>
-                <button
-                  type="button"
+                </ButtonLink>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="whitespace-nowrap"
                   onClick={() => void run()}
-                  disabled={closing}
-                  className={secondaryButtonClass}
+                  loading={closing}
+                  loadingLabel="Cerrando…"
                 >
-                  {closing ? 'Cerrando…' : 'Cerrar sesión'}
-                </button>
+                  Cerrar sesión
+                </Button>
               </>
             ) : (
               <>
-                <Link to="/login" className={linkClass}>
+                <ButtonLink to="/login" variant="ghost" size="sm" className="whitespace-nowrap">
                   Iniciar sesión
-                </Link>
-                <Link to="/register" className={linkClass}>
+                </ButtonLink>
+                <ButtonLink to="/register" size="sm" className="whitespace-nowrap">
                   Crear cuenta
-                </Link>
+                </ButtonLink>
               </>
             )}
           </nav>
@@ -49,9 +62,20 @@ export const Layout = () => {
           </p>
         )}
       </header>
-      <main className="mx-auto max-w-3xl px-4 py-8 sm:py-12">
+
+      <main
+        id="contenido"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 outline-none sm:px-6 sm:py-12"
+      >
         <Outlet />
       </main>
+
+      <footer className="border-t border-line bg-surface">
+        <p className="mx-auto max-w-5xl px-4 py-4 text-sm text-ink-muted sm:px-6">
+          Evolución Canina · Seguimiento del adiestramiento canino
+        </p>
+      </footer>
     </div>
   );
 };

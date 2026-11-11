@@ -78,7 +78,8 @@ describe('TrainingPetSelectPage', () => {
   });
 
   it('un error de carga muestra un aviso y permite reintentar', async () => {
-    pets.listPets.mockResolvedValueOnce({ kind: 'error' });
+    // La lista la piden el marco (mascota activa) y la pantalla: fallan las dos.
+    pets.listPets.mockResolvedValueOnce({ kind: 'error' }).mockResolvedValueOnce({ kind: 'error' });
     renderApp('/app/entrenar');
     expect(
       await screen.findByText('No hemos podido cargar tus mascotas. Inténtalo de nuevo.'),
@@ -86,12 +87,12 @@ describe('TrainingPetSelectPage', () => {
     expect(screen.queryByRole('list', { name: 'Mascotas para entrenar' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(await screen.findByRole('list', { name: 'Mascotas para entrenar' })).toBeTruthy();
-    expect(pets.listPets).toHaveBeenCalledTimes(2);
+    expect(pets.listPets).toHaveBeenCalledTimes(3); // marco + pantalla + reintento
   });
 
-  it('usa el servicio de mascotas ya existente, una sola vez', async () => {
+  it('usa el servicio de mascotas ya existente: una vez la pantalla y otra el marco (mascota activa)', async () => {
     renderApp('/app/entrenar');
     await screen.findByRole('list', { name: 'Mascotas para entrenar' });
-    expect(pets.listPets).toHaveBeenCalledTimes(1);
+    expect(pets.listPets).toHaveBeenCalledTimes(2);
   });
 });

@@ -890,6 +890,199 @@ base desechable. Medidas implementadas (`server/vitest.config.ts` y `server/src/
 - **[PROPUESTA]** Filtrar solo los registros «Sin turno» (hoy solo se ven al listar sin filtro de turno).
   No es un requisito acordado.
 
+## Estadísticas (Fase 5, parcial)
+
+**Estado:** backend y página `/app/estadisticas` implementados y probados con tests unitarios; la
+agregación SQL se verificó con un test de integración contra `dogapp_test`. **No verificado a mano en un
+navegador.** El Dashboard (`/app`) reutiliza esta misma API (últimos 30 días de la mascota elegida) para sus
+tarjetas de actividad y progreso, y el listado del Historial para la actividad reciente. El resto de la Fase 5
+(otras métricas, rachas, ejercicios sin practicar) sigue sin decidirse (ver `docs/roadmap.md`).
+
+Las estadísticas se calculan **exclusivamente con los registros de `training_logs`**. No se rellenan
+huecos: un día o una semana sin puntuaciones no aparece en la respuesta y nunca cuenta como 0. El 0 es una
+puntuación real y entra en las medias.
+
+### API
+
+`GET /api/pets/:petId/stats` (`server/src/routes/stats.ts`; solo lectura). Exige sesión (401); no aplica
+CSRF porque no escribe. Sin `Cache-Control` propio: lo hereda de `/api/pets` (`no-store`). El usuario sale
+siempre de la sesión.
+
+| Parámetro    | Descripción                                                                                                                               |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `from`, `to` | Intervalo inclusivo `YYYY-MM-DD`. Sin `to`: hoy (Europe/Madrid). Sin `from`: 30 días antes de `to`.                                       |
+| `exerciseId` | Solo las puntuaciones de ese ejercicio. Sin él, todos los ejercicios de la mascota.                                                       |
+| `shift`      | Solo ese turno (`casa`, `manana`, `tarde`, `noche`). Sin él se incluyen también los registros sin turno. La interfaz actual no lo ofrece. |
+
+Objeto estricto: un parámetro desconocido (p. ej. `userId`) o repetido es un 400. `from` y `to` solo se
+validan por formato (se puede consultar historial de más de 30 días); el intervalo no puede tener más de
+**366 días** (ambos extremos incluidos) ni `from` ser posterior a `to` (se valida con los valores por
+defecto ya aplicados). Respuestas: 200 `{ stats }`; 400 `VALIDATION_ERROR`; 401; 404 si la mascota no es
+del usuario o no existe (también con un `petId` que no es UUID), o si el ejercicio no es accesible (el mismo
+404 `Mascota o ejercicio no encontrado` que el listado del historial); 500 genérico.
+
+```json
+{
+  "stats": {
+    "from": "2026-10-26",
+    "to": "2026-11-04",
+    "series": [
+      { "date": "2026-10-28", "averageScore": 0, "scoreCount": 1 },
+      { "date": "2026-10-29", "averageScore": 2.5, "scoreCount": 2 }
+    ],
+    "weeks": [{ "weekStart": "2026-10-26", "activeDays": 2, "scoreCount": 3, "averageScore": 1.67 }]
+  }
+}
+```
+
+### Métricas disponibles
+
+- **`series` (evolución):** un punto por día con al menos una puntuación, en orden cronológico:
+  `averageScore` (media de las puntuaciones de ese día, 2 decimales) y `scoreCount` (cuántas la forman).
+  Sin `exerciseId` es la media diaria de toda la mascota; con él, la evolución de ese ejercicio.
+- **`weeks` (resumen semanal):** una entrada por semana (lunes a domingo; `weekStart` es el lunes) con
+  `activeDays` (días distintos con puntuaciones), `scoreCount` y `averageScore`. Solo cuenta lo que cae
+  dentro del intervalo, así que la primera y la última semana pueden ser parciales y `weekStart` puede ser
+  anterior a `from`. La semana se calcula con `date_trunc('week', trained_on)` sobre la columna `date`, sin
+  zonas horarias.
+
+No hay otras métricas: nada de rachas, ejercicios sin practicar ni comparativas.
+
+### Implementación
+
+- Contrato y reglas de intervalo: `shared/src/trainingStats.ts` (`trainingStatsQuerySchema`,
+  `resolveTrainingStatsRange`, `trainingStatsRangeIssue`, `trainingStatsResponseSchema`).
+- `TrainingLogRepository.getStats(userId, query)` (`trainingLogRepository.ts`): comprueba que la mascota
+  es del usuario y que el ejercicio es accesible (si no, `null` → 404) y lanza **dos** consultas
+  parametrizadas (por día y por semana) con las mismas condiciones: `user_id`, `pet_id`, intervalo,
+  `score IS NOT NULL` (barrera adicional: la columna ya es `NOT NULL` con `CHECK` 0-4) y, si procede,
+  ejercicio y turno. Las dos consultas no comparten instantánea.
+- Cliente: `services/stats.ts`, `lib/statsFormat.ts` (periodos y formato), `components/stats/ScoreChart.tsx`
+  (SVG propio, sin dependencias, más `ScoreTable`), `components/stats/WeeklySummary.tsx` y
+  `pages/StatsPage.tsx`.
+
+### Interfaz (`/app/estadisticas`)
+
+Selectores de mascota (la primera por defecto), de ejercicio («Todos los ejercicios» o uno del catálogo) y
+de periodo (últimos 30 días, 90 días, 6 meses y último año, hasta el máximo de 366 días; siempre hasta hoy
+en Europe/Madrid). La selección vive en el estado de la pantalla, sin persistir. Gráfica de línea con la
+puntuación de 0 a 4 en el eje vertical y las fechas en el horizontal: **solo se dibujan los días con
+puntuaciones; la línea une únicamente días consecutivos y nunca cruza un hueco**. Alternativa accesible: el
+SVG tiene título y descripción, cada punto un `<title>` con su fecha y su media, y una tabla desplegable con
+los mismos datos. Debajo, la tabla del resumen semanal. Estados de carga, error (con «Reintentar»), sin
+mascotas y sin puntuaciones en el periodo. La entrada «Estadísticas» del menú está activa.
+
+### Pruebas
+
+Unitarias: esquemas (`shared/src/trainingStats.test.ts`), SQL del repositorio con base simulada
+(`trainingLogRepository.test.ts`), ruta (`routes/stats.test.ts`) y cliente (`services/stats.test.ts`,
+`lib/statsFormat.test.ts`, `components/stats/ScoreChart.test.tsx`, `pages/StatsPage.test.tsx`). De
+integración: `server/src/trainingLogs/getStats.int.test.ts` (agregación real por día y semana, filtros por
+ejercicio y turno, intervalo inclusivo, aislamiento entre usuarios y entre mascotas, y el endpoint HTTP).
+Se ejecutó **solo ese archivo** contra `dogapp_test` (11 tests correctos); no forma parte de una pasada
+completa de `npm run test:int`.
+
+## Fotografías de las mascotas
+
+Una fotografía de perfil por mascota. Decisión acordada: se guarda en PostgreSQL, en una tabla independiente
+de `pets`, sin almacenamiento externo.
+
+### Modelo de datos (`pet_photos`)
+
+Migración `1793800000000_create-pet-photos` (aditiva).
+
+| Columna                    | Tipo        | Notas                                                   |
+| -------------------------- | ----------- | ------------------------------------------------------- |
+| `pet_id`                   | uuid        | clave primaria: una fotografía por mascota              |
+| `user_id`                  | uuid        | propietario, para el aislamiento                        |
+| `content_type`             | text        | `image/jpeg`, `image/png` o `image/webp` (`CHECK`)      |
+| `byte_size`                | integer     | 1 a 524288 y **igual a `octet_length(data)`** (`CHECK`) |
+| `width`, `height`          | integer     | 64 a 1024 y `height = width` (`CHECK`)                  |
+| `data`                     | bytea       | la imagen                                               |
+| `created_at`, `updated_at` | timestamptz | `updated_at` lo mantiene la aplicación                  |
+
+- **Relación con `pets`:** FK compuesta `(pet_id, user_id)` → `pets (id, user_id)` (la `UNIQUE` que ya añadió
+  `create-training-logs`) con `ON DELETE CASCADE`: la base de datos impide una fotografía de un usuario sobre la
+  mascota de otro, y al eliminar la mascota (o la cuenta) se elimina su fotografía. Índice por `user_id`.
+- **`down`:** se niega a revertir si hay fotografías (bloquea la tabla antes de comprobarlo) y no usa `CASCADE`.
+- **Contrato (`shared`):** `Pet.photoUrl: string | null`, de la forma `/api/pets/:id/photo?v=<versión>`. La
+  versión es `updated_at` en milisegundos y sale de una subconsulta en las consultas de mascotas
+  (`petRepository`); **la imagen nunca viaja en el listado ni en la ficha**. Las reglas (límites, firmas de
+  formato, lectura de dimensiones) están en `shared/src/petPhoto.ts` y las usan cliente y servidor.
+
+### API (`/api/pets/:petId/photo`)
+
+Router propio (`routes/petPhoto.ts`), montado antes del de mascotas. Todas las rutas exigen sesión (401); PUT y
+DELETE, además, token CSRF (403) y `Origin` exacto (global en `app.ts`, antes de leer el cuerpo). El
+propietario sale siempre de la sesión y va en el `WHERE` de cada consulta: una mascota ajena o inexistente
+responde igual (404) y no se escribe nada.
+
+- **GET:** imagen binaria con su `Content-Type` real, `Content-Disposition: inline`, `X-Content-Type-Options:
+nosniff` y `ETag` (la versión). Si la URL lleva `?v=` igual a la versión vigente,
+  `Cache-Control: private, max-age=31536000, immutable`; si no, `private, no-cache` (se revalida con
+  `If-None-Match` → 304). Nunca caché pública: sustituye al `no-store` general de `/api/pets` solo en esta ruta.
+- **PUT:** cuerpo **binario** (`express.raw`, límite 512 KB; no el parser JSON, que solo admite 100 KB). El
+  `Content-Type` declarado debe ser uno de los tres (415 si no; además actúa como defensa CSRF, porque un tipo
+  no «simple» exige una comprobación previa que la API no autoriza). El contenido se valida de verdad con
+  `inspectPetPhoto`: tamaño (413 si supera 512 KB), firma del formato, dimensiones legibles de 64 a 1024 px y
+  cuadrada (400 `INVALID_IMAGE`). Se guarda el tipo **detectado**, no el declarado. Crea o reemplaza con un
+  `INSERT … ON CONFLICT (pet_id) DO UPDATE` condicionado a que la mascota sea del usuario y responde
+  `{ photoUrl }` con la versión nueva.
+- **DELETE:** 204; 404 si no había fotografía.
+
+### Eliminación de metadatos (EXIF)
+
+El cliente genera el JPEG desde un Canvas, así que no lleva EXIF. Pero la API también puede recibir una imagen
+directamente, por lo que `pets/stripImageMetadata.ts` la limpia **sin decodificarla ni recomprimirla** (solo
+recorre el contenedor): JPEG (quita APP1 EXIF/XMP, APP3–APP15 como IPTC, y comentarios; conserva JFIF e ICC),
+PNG (`eXIf`, `tEXt`, `zTXt`, `iTXt`, `tIME`) y WebP (bloques EXIF y XMP, sus indicadores en VP8X y el tamaño
+RIFF). Si el contenedor no se puede recorrer con seguridad, se rechaza (400). Consecuencia: una foto con
+orientación EXIF subida directamente a la API se vería sin girar; el cliente ya entrega la imagen orientada.
+
+### Procesamiento en el cliente
+
+- `lib/photoProcess.ts`: valida el archivo elegido por su contenido (no por la extensión ni el tipo declarado;
+  máximo 25 MB de original), lo decodifica con el navegador (que aplica la orientación EXIF) y genera con Canvas
+  el JPEG cuadrado de 512 px, rellenando de blanco el fondo (transparencias). Baja la calidad JPEG por pasos
+  y, si hace falta, el lado, hasta quedar bajo 512 KB, y repite la validación del servidor antes de enviarlo.
+- `lib/photoCrop.ts`: matemática pura del encuadre (en coordenadas de la imagen original; siempre 1:1): arrastre,
+  zoom alrededor de un punto y pellizco calculado desde el estado inicial del gesto (sin acumular error).
+- `components/PhotoCropper.tsx`: modal a pantalla completa en móvil (áreas seguras) y centrado desde `sm`;
+  gestos con eventos de puntero (`touch-action: none`), control de zoom, botones y teclado como alternativa,
+  vista previa en directo, página inerte mientras está abierto. `components/PetPhotoField.tsx`: avatar actual,
+  «Añadir/Cambiar fotografía», «Hacer foto» (solo en pantallas táctiles, `capture`) y «Eliminar fotografía».
+- `services/petPhoto.ts` (subida binaria con `AbortSignal`), `pets/usePetPhoto.ts` y `PetAvatar` (marcador de
+  carga y vuelta al avatar predeterminado si la imagen falla). Los `object URL` se revocan siempre y no se
+  pueden enviar dos subidas a la vez.
+
+### Flujos
+
+- **Subir o sustituir** (ficha y edición): elegir → recorte → «Guardar fotografía» → `PUT`. La foto se guarda al
+  confirmar el encuadre, sin esperar a «Guardar cambios». Tras guardar, `usePetPhoto` actualiza la pantalla y
+  pide de nuevo la lista del estado compartido (`ActivePet`); como la URL lleva la versión, el navegador no
+  reutiliza la imagen anterior. Cabecera, Inicio, Estadísticas y listado leen esa única lista (el listado ya no
+  hace una petición propia).
+- **Alta:** la fotografía recortada queda preparada con una vista previa local y se sube justo después de crear
+  la mascota; si la subida falla, la mascota se crea igualmente y la ficha lo avisa.
+- **Eliminar:** confirmación en línea → `DELETE` → vuelve el avatar predeterminado en todas las vistas.
+
+### Pruebas y estado de la verificación
+
+- **Unitarias:** validación de formatos, tamaño y dimensiones (`pets/petPhotoInspection.test.ts`), eliminación de
+  metadatos, rutas y permisos (`routes/petPhoto.test.ts`), SQL de los repositorios con base simulada,
+  comprobaciones estáticas de la migración, recorte y pellizco, procesamiento con Canvas simulado, servicio,
+  `PetAvatar`, `PhotoCropper`, y los flujos de pantalla y el estado compartido (`pages/PetPhotos.test.tsx`).
+- **Integración:** `routes/petPhoto.int.test.ts` (18 tests contra `dogapp_test`): subida, consulta, sustitución,
+  eliminación, versión de la URL, ETag y 304, aislamiento y CSRF, validación, EXIF eliminado, restricciones
+  de la tabla en SQL y `ON DELETE CASCADE`.
+- **Qué NO se ha hecho:** las capturas visuales (1280, 820, 390 y 320 px) usaron datos simulados y una API falsa,
+  sin base de datos; los gestos táctiles se simularon con eventos táctiles de Chrome sin cabeza; **no se ha
+  probado con un teléfono físico** ni con la cámara real; **no hay validación visual contra `dogapp_dev`**. La
+  migración se ejecutó y validó en `dogapp_test`; en `dogapp_dev` está pendiente.
+- **Migraciones en tests:** `testing/migrationOrder.ts` hace que los tests que revierten una migración concreta
+  reviertan antes las posteriores y restauren siempre todas (`node-pg-migrate` comprueba el orden también al
+  revertir). Lo prueban `migrationOrder.test.ts` y `migrationOrder.int.test.ts`.
+
 ## Pendiente para fases posteriores
 
 CI, autenticación y sesiones (con sus pruebas), modelo de datos definitivo. Ver `docs/roadmap.md`.

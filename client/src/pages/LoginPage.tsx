@@ -2,8 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { loginRequestSchema } from '@dog-training/shared';
 import { useAuth } from '../auth/AuthContext';
+import { AuthCard } from '../components/AuthCard';
+import { Button } from '../components/Button';
+import { PasswordField } from '../components/PasswordField';
 import { ResendVerificationForm } from '../components/ResendVerificationForm';
-import { Alert, Card, TextField, buttonClass, linkClass } from '../components/ui';
+import { Alert, TextField, linkClass } from '../components/ui';
 import { login, type LoginOutcome } from '../services/auth';
 
 type Failure = Exclude<LoginOutcome, { kind: 'ok' }>['kind'];
@@ -56,55 +59,65 @@ export const LoginPage = () => {
   };
 
   return (
-    <div className="mx-auto max-w-md">
-      <Card>
-        <h1 className="text-2xl font-bold">Iniciar sesión</h1>
-        <form className="mt-6 space-y-4" noValidate onSubmit={(event) => void submit(event)}>
-          <TextField
-            id="login-email"
-            label="Correo electrónico"
-            type="email"
-            autoComplete="email"
-            required
-            value={email}
-            error={fieldErrors.email}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-          <TextField
-            id="login-password"
-            label="Contraseña"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            error={fieldErrors.password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-
-          {failure === 'email_not_verified' && (
-            <Alert tone="info">
-              Tu cuenta aún no está verificada. Abre el enlace que te enviamos por correo o pide uno
-              nuevo más abajo.
-            </Alert>
-          )}
-          {failure !== null && failure !== 'email_not_verified' && (
-            <Alert tone="error">{failureMessages[failure]}</Alert>
-          )}
-
-          <button type="submit" disabled={submitting} className={`${buttonClass} w-full`}>
-            {submitting ? 'Entrando…' : 'Iniciar sesión'}
-          </button>
-        </form>
-
-        {failure === 'email_not_verified' && <ResendVerificationForm initialEmail={email.trim()} />}
-
-        <p className="mt-6 text-sm text-slate-600">
+    <AuthCard
+      title="Iniciar sesión"
+      description="Accede para seguir el entrenamiento de tu perro."
+      footer={
+        <>
           ¿Aún no tienes cuenta?{' '}
           <Link to="/register" className={linkClass}>
             Crear cuenta
           </Link>
-        </p>
-      </Card>
-    </div>
+        </>
+      }
+    >
+      <form className="space-y-4" noValidate onSubmit={(event) => void submit(event)}>
+        <TextField
+          id="login-email"
+          label="Correo electrónico"
+          type="email"
+          autoComplete="email"
+          required
+          value={email}
+          error={fieldErrors.email}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+        <PasswordField
+          id="login-password"
+          label="Contraseña"
+          autoComplete="current-password"
+          required
+          value={password}
+          error={fieldErrors.password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+
+        {failure === 'email_not_verified' && (
+          <Alert tone="info">
+            Tu cuenta aún no está verificada. Abre el enlace que te enviamos por correo o pide uno
+            nuevo más abajo.
+          </Alert>
+        )}
+        {failure !== null && failure !== 'email_not_verified' && (
+          <Alert tone="error">{failureMessages[failure]}</Alert>
+        )}
+
+        <Button
+          type="submit"
+          size="lg"
+          loading={submitting}
+          loadingLabel="Entrando…"
+          className="w-full"
+        >
+          Iniciar sesión
+        </Button>
+      </form>
+
+      {failure === 'email_not_verified' && (
+        <div className="mt-6 border-t border-line pt-2">
+          <ResendVerificationForm initialEmail={email.trim()} />
+        </div>
+      )}
+    </AuthCard>
   );
 };

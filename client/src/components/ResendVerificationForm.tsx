@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { resendVerification, type ResendOutcome } from '../services/auth';
-import { Alert, TextField, buttonClass } from './ui';
+import { Button } from './Button';
+import { Alert, TextField } from './ui';
 
 // Formulario de reenvío del correo de verificación. La respuesta es la misma exista o no la cuenta:
 // no se insinúa si el correo está registrado.
@@ -25,9 +26,15 @@ export const ResendVerificationForm = ({ initialEmail = '' }: { initialEmail?: s
         value={email}
         onChange={(event) => setEmail(event.target.value)}
       />
-      <button type="submit" disabled={outcome === 'sending'} className={buttonClass}>
-        {outcome === 'sending' ? 'Enviando…' : 'Enviar un nuevo enlace'}
-      </button>
+      <Button
+        type="submit"
+        variant="secondary"
+        loading={outcome === 'sending'}
+        loadingLabel="Enviando…"
+        className="w-full"
+      >
+        Enviar un nuevo enlace
+      </Button>
       {outcome === 'accepted' && (
         <Alert tone="success">
           Si existe una cuenta pendiente de verificar con ese correo, recibirás un nuevo enlace en

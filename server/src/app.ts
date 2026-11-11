@@ -17,9 +17,12 @@ import { createAuthRouter } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
 import { createExercisesRouter } from './routes/exercises.js';
 import { createDayRouter } from './routes/day.js';
+import { createPetPhotoRouter } from './routes/petPhoto.js';
 import { createPetsRouter } from './routes/pets.js';
 import { createPlanRouter } from './routes/plan.js';
+import { createStatsRouter } from './routes/stats.js';
 import type { ExerciseRepository } from './exercises/exerciseRepository.js';
+import type { PetPhotoRepository } from './pets/petPhotoRepository.js';
 import type { PetRepository } from './pets/petRepository.js';
 import { createTrainingLogsRouter } from './routes/trainingLogs.js';
 import type { TrainingLogRepository } from './trainingLogs/trainingLogRepository.js';
@@ -33,6 +36,7 @@ export interface AppDependencies {
   authService: AuthService;
   verificationService: VerificationService;
   petRepository: PetRepository;
+  petPhotoRepository: PetPhotoRepository;
   exerciseRepository: ExerciseRepository;
   trainingLogRepository: TrainingLogRepository;
   planRepository: PlanRepository;
@@ -99,10 +103,31 @@ export const createApp = (deps: AppDependencies): Express => {
     }),
   );
 
+  // Fotografía de la mascota: cuerpo binario (hasta 512 KB) con su propio parser; GET con caché privada.
+  app.use(
+    '/api/pets/:petId/photo',
+    createPetPhotoRouter({
+      petPhotoRepository: deps.petPhotoRepository,
+      authService: deps.authService,
+      httpConfig: deps.httpConfig,
+      logger,
+    }),
+  );
+
   app.use(
     '/api/pets/:petId/day',
     createDayRouter({
       planRepository: deps.planRepository,
+      authService: deps.authService,
+      httpConfig: deps.httpConfig,
+      logger,
+    }),
+  );
+
+  app.use(
+    '/api/pets/:petId/stats',
+    createStatsRouter({
+      trainingLogRepository: deps.trainingLogRepository,
       authService: deps.authService,
       httpConfig: deps.httpConfig,
       logger,
