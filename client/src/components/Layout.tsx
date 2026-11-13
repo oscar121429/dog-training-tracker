@@ -6,7 +6,7 @@ import { Button, ButtonLink } from './Button';
 import { focusRingClass } from './ui';
 
 // Marco de las páginas públicas (portada, inicio de sesión, registro y verificación del correo): cabecera
-// con la marca (símbolo provisional: el espacio del logotipo definitivo está en BrandLogo.tsx) y la
+// con la marca (el logotipo, en BrandLogo.tsx) y la
 // navegación según el estado de la sesión, enlace «Saltar al contenido» para el teclado y pie. La zona
 // privada usa AppShell.
 export const Layout = () => {
@@ -24,7 +24,10 @@ export const Layout = () => {
 
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <Link to="/" className={`rounded-lg ${focusRingClass}`}>
+          <Link
+            to="/"
+            className={`inline-flex min-h-11 min-w-11 items-center rounded-lg ${focusRingClass}`}
+          >
             <BrandLogo />
           </Link>
           <nav aria-label="Principal" className="flex items-center gap-2">
@@ -72,7 +75,7 @@ export const Layout = () => {
       </main>
 
       <footer className="border-t border-line bg-surface">
-        <p className="mx-auto max-w-5xl px-4 py-4 text-sm text-ink-muted sm:px-6">
+        <p className="mx-auto max-w-5xl px-4 py-4 text-sm text-balance text-ink-muted sm:px-6">
           Evolución Canina · Seguimiento del adiestramiento canino
         </p>
       </footer>

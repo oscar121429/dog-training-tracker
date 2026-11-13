@@ -22,8 +22,8 @@ const PetOption = ({ pet }: { pet: Pet }) => {
           <Icon name="paw" className="size-6" />
         </span>
         <span className="min-w-0">
-          <span className="block truncate font-semibold">Entrenar con {pet.name}</span>
-          <span className="block truncate text-sm text-slate-600">
+          <span className="line-clamp-2 font-semibold break-words">Entrenar con {pet.name}</span>
+          <span className="line-clamp-2 text-sm break-words text-slate-600">
             {details.length > 0 ? details.join(' · ') : 'Sin más datos'}
           </span>
         </span>
@@ -79,7 +79,7 @@ export const TrainingPetSelectPage = () => {
       )}
 
       {state.status === 'ready' && state.data.length > 0 && (
-        <ul className="grid gap-3 sm:grid-cols-2" aria-label="Mascotas para entrenar">
+        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2" aria-label="Mascotas para entrenar">
           {state.data.map((pet) => (
             <PetOption key={pet.id} pet={pet} />
           ))}

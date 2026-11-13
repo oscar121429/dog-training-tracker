@@ -24,7 +24,7 @@ import {
   type TrainingLogPage,
 } from '../services/trainingLogs';
 import { LogShiftBadge } from './ShiftBadge';
-import { Alert, SelectField, TextField, linkClass, secondaryButtonClass } from './ui';
+import { Alert, SelectField, TextField, rowActionClass, secondaryButtonClass } from './ui';
 
 // Historial de sesiones de entrenamiento: listado paginado ("Cargar más") con las acciones de ver,
 // editar y eliminar. Se usa en /app/historial (con filtros), en la ficha de una mascota
@@ -76,7 +76,7 @@ const FiltersBar = ({
   return (
     <form
       aria-label="Filtros del historial"
-      className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5"
+      className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5"
       onSubmit={(event) => event.preventDefault()}
     >
       <SelectField
@@ -120,20 +120,23 @@ const FiltersBar = ({
           </option>
         ))}
       </SelectField>
-      <TextField
-        id="filter-from"
-        label="Desde"
-        type="date"
-        value={filters.from}
-        onChange={(event) => set({ from: event.target.value })}
-      />
-      <TextField
-        id="filter-to"
-        label="Hasta"
-        type="date"
-        value={filters.to}
-        onChange={(event) => set({ to: event.target.value })}
-      />
+      {/* Desde y Hasta, lado a lado cuando caben (≥ 360 px) para que los filtros ocupen menos alto. */}
+      <div className="grid gap-4 min-[360px]:grid-cols-2 sm:contents">
+        <TextField
+          id="filter-from"
+          label="Desde"
+          type="date"
+          value={filters.from}
+          onChange={(event) => set({ from: event.target.value })}
+        />
+        <TextField
+          id="filter-to"
+          label="Hasta"
+          type="date"
+          value={filters.to}
+          onChange={(event) => set({ to: event.target.value })}
+        />
+      </div>
       <div className="sm:col-span-2 lg:col-span-5">
         <button
           type="button"
@@ -174,7 +177,7 @@ export const DeleteLog = ({ log, onDeleted }: { log: TrainingLog; onDeleted: () 
       <button
         type="button"
         onClick={() => setDeleteState('confirming')}
-        className="text-sm font-medium text-red-700 underline underline-offset-2 hover:text-red-900"
+        className={`${rowActionClass} text-red-700 hover:bg-red-50 hover:text-red-900`}
       >
         Eliminar<span className="sr-only"> la sesión {describeLog(log)}</span>
       </button>
@@ -184,7 +187,7 @@ export const DeleteLog = ({ log, onDeleted }: { log: TrainingLog; onDeleted: () 
     <div
       role="alertdialog"
       aria-labelledby={titleId}
-      className="mt-2 w-full rounded-xl border border-red-200 bg-red-50 p-4"
+      className="mt-2 ml-3 w-[calc(100%-0.75rem)] rounded-xl border border-red-200 bg-red-50 p-4"
     >
       <p id={titleId} className="font-semibold text-red-900">
         ¿Eliminar la sesión de {log.petName} con «{log.exerciseName}» del{' '}
@@ -232,43 +235,51 @@ const LogItem = ({
   returnTo: string | undefined;
   onDeleted: () => void;
 }) => (
-  <li className="rounded-xl border border-slate-200 bg-white p-4">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0">
-        <p className="flex flex-wrap items-center gap-2 font-semibold">
-          <time dateTime={log.trainedOn}>{formatTrainedOn(log.trainedOn)}</time>
-          <LogShiftBadge shift={log.shift} />
-        </p>
-        <p className="mt-0.5 text-sm text-slate-700">
-          {[showPet ? log.petName : null, showExercise ? log.exerciseName : null, formatLevel(log)]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
-      </div>
-      <p className="text-right">
-        <span className="text-lg font-bold">{formatScore(log.score)}</span>
-        <span className="block text-sm text-slate-600">{scoreDescription(log.score)}</span>
+  <li className="rounded-2xl border border-line bg-surface p-4 shadow-sm sm:p-5">
+    {/* Una sola columna en móvil, una fila por dato, siempre en el mismo orden:
+        fecha y turno · ejercicio y nivel · puntuación (a la derecha) · descripción (a la izquierda).
+        Desde `sm` pasa a dos columnas: los datos a la izquierda y la puntuación a la derecha. La puntuación
+        ocupa su propia fila o columna, así que su posición no depende de la longitud de ningún texto. */}
+    <div className="grid grid-cols-1 gap-y-1 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-6">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold text-ink sm:col-start-1 sm:row-start-1">
+        <time dateTime={log.trainedOn}>{formatTrainedOn(log.trainedOn)}</time>
+        <LogShiftBadge shift={log.shift} />
+      </p>
+      <p className="text-sm break-words text-ink-muted sm:col-start-1 sm:row-start-2">
+        {[showPet ? log.petName : null, showExercise ? log.exerciseName : null, formatLevel(log)]
+          .filter(Boolean)
+          .join(' · ')}
+      </p>
+      <p className="mt-2 text-right text-lg font-bold text-ink tabular-nums sm:col-start-2 sm:row-start-1 sm:mt-0">
+        {formatScore(log.score)}
+      </p>
+      <p className="text-sm text-ink-muted sm:col-start-2 sm:row-start-2 sm:text-right">
+        {scoreDescription(log.score)}
       </p>
     </div>
     {log.notes !== null && (
-      <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">{log.notes}</p>
+      <p className="mt-3 text-sm break-words whitespace-pre-wrap text-ink">{log.notes}</p>
     )}
-    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
-      <Link
-        to={`/app/historial/${log.id}`}
-        state={originState(returnTo)}
-        className={`${linkClass} text-sm`}
-      >
-        Ver<span className="sr-only"> la sesión {describeLog(log)}</span>
-      </Link>
-      <Link
-        to={`/app/historial/${log.id}/editar`}
-        state={originState(returnTo)}
-        className={`${linkClass} text-sm`}
-      >
-        Editar<span className="sr-only"> la sesión {describeLog(log)}</span>
-      </Link>
-      <DeleteLog log={log} onDeleted={onDeleted} />
+    {/* Acciones: tres zonas táctiles de al menos 44 × 44 px, con el mismo hueco. El divisor ocupa todo el
+        ancho de la tarjeta; el margen negativo de la fila solo alinea el texto de «Ver» con el resto. */}
+    <div className="mt-3 -mb-2 border-t border-line pt-1">
+      <div className="-ml-3 flex flex-wrap items-center gap-x-1">
+        <Link
+          to={`/app/historial/${log.id}`}
+          state={originState(returnTo)}
+          className={`${rowActionClass} text-ink hover:bg-canvas`}
+        >
+          Ver<span className="sr-only"> la sesión {describeLog(log)}</span>
+        </Link>
+        <Link
+          to={`/app/historial/${log.id}/editar`}
+          state={originState(returnTo)}
+          className={`${rowActionClass} text-ink hover:bg-canvas`}
+        >
+          Editar<span className="sr-only"> la sesión {describeLog(log)}</span>
+        </Link>
+        <DeleteLog log={log} onDeleted={onDeleted} />
+      </div>
     </div>
   </li>
 );

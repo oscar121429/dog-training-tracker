@@ -18,10 +18,12 @@ const controlFocusClass =
 // Piezas de los botones. `Button` / `ButtonLink` (Button.tsx) las combinan por variante y tamaño; `buttonClass`
 // y `secondaryButtonClass` siguen siendo la forma de dar estilo de botón a un enlace o a un `<button>` suelto.
 export const buttonBaseClass = `inline-flex items-center justify-center rounded-lg font-semibold transition ${focusRingClass} disabled:cursor-not-allowed disabled:opacity-60`;
+// En móvil (< sm) todos los botones miden al menos 44 px de alto (zona táctil cómoda); desde `sm`, con el
+// ratón, conservan su tamaño compacto.
 export const buttonSizeClasses = {
-  md: 'px-4 py-2.5',
-  sm: 'px-3 py-1.5 text-sm',
-  lg: 'px-6 py-3 text-base',
+  md: 'px-4 py-2.5 max-sm:min-h-11',
+  sm: 'px-3 py-1.5 text-sm max-sm:min-h-11',
+  lg: 'px-6 py-3 text-base max-sm:min-h-11',
 } as const;
 // Primario: blanco sobre brand-800 (9,3:1); al pasar el ratón, brand-700 (6,5:1).
 export const buttonPrimaryTone = 'bg-brand-800 text-white hover:bg-brand-700';
@@ -33,6 +35,14 @@ export const buttonClass = `${buttonBaseClass} ${buttonSizeClasses.md} ${buttonP
 export const secondaryButtonClass = `${buttonBaseClass} ${buttonSizeClasses.md} ${buttonSecondaryTone}`;
 
 export const linkClass = `rounded-sm font-medium text-slate-900 underline underline-offset-2 hover:text-slate-600 ${focusRingClass}`;
+
+// Enlace «← Volver» de las pantallas internas. Zona táctil de 44 px de alto sin ocupar más espacio: el
+// margen negativo compensa el alto añadido, así que el título que sigue queda donde estaba.
+export const backLinkClass = `-my-3 inline-flex min-h-11 items-center gap-1 rounded-sm text-sm font-medium text-ink-muted hover:text-ink ${focusRingClass}`;
+
+// Acción de texto de una fila de acciones (Ver, Editar, Eliminar): zona táctil de 44 px de alto y 44 de ancho
+// como mínimo, con fondo al pasar el ratón. Se combina con el color del texto de cada acción.
+export const rowActionClass = `inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg px-3 text-sm font-medium underline sm:min-h-9 underline-offset-4 ${focusRingClass}`;
 
 export const Card = ({ children }: { children: ReactNode }) => (
   <div className="rounded-2xl border border-line bg-surface p-6 shadow-sm sm:p-8">{children}</div>
@@ -94,13 +104,14 @@ export const TextField = ({
           id={id}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy || undefined}
-          className={`mt-1 block w-full rounded-lg border bg-white px-3 py-2 text-base ${controlFocusClass} ${
+          className={`mt-1 block min-h-11 w-full rounded-lg border bg-white px-3 py-2 text-base ${controlFocusClass} ${
             error ? 'border-red-500' : 'border-slate-300'
           } ${trailing ? 'pr-12' : ''} ${className ?? ''}`}
           {...input}
         />
         {trailing && (
-          <div className="absolute inset-y-0 right-1 flex items-end pb-1">{trailing}</div>
+          // El campo lleva `mt-1`: el elemento de la derecha se alinea con la caja del campo, no con el hueco.
+          <div className="absolute top-1 right-0 bottom-0 flex items-center">{trailing}</div>
         )}
       </div>
       {hint && (
@@ -118,7 +129,7 @@ export const TextField = ({
 };
 
 const controlClass = (error: string | undefined): string =>
-  `mt-1 block w-full rounded-lg border bg-white px-3 py-2 text-base ${controlFocusClass} ${
+  `mt-1 block min-h-11 w-full rounded-lg border bg-white px-3 py-2 text-base ${controlFocusClass} ${
     error ? 'border-red-500' : 'border-slate-300'
   }`;
 

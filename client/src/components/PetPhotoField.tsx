@@ -121,7 +121,7 @@ export const PetPhotoField = ({ name, photoUrl, onSave, onRemove, note }: PetPho
 
   return (
     <div className="space-y-3" data-testid="pet-photo-field">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <PetAvatar
           name={name}
           photoUrl={photoUrl}
@@ -130,7 +130,7 @@ export const PetPhotoField = ({ name, photoUrl, onSave, onRemove, note }: PetPho
           fallback={name.trim() === '' ? 'paw' : 'initial'}
           alt={hasPhoto ? `Fotografía de ${name}` : ''}
         />
-        <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
+        <div className="flex min-w-0 flex-1 basis-44 flex-col items-start gap-2">
           <Button
             variant="secondary"
             leading={<Icon name="image" className="size-4" />}

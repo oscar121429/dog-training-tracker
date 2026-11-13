@@ -1,12 +1,19 @@
-import { Icon } from './icons';
+import logoUrl from '../assets/brand/logo-256.png';
+import logoLightUrl from '../assets/brand/logo-light-256.png';
 
-// ESPACIO RESERVADO PARA EL LOGOTIPO DEFINITIVO. Todas las apariciones de la marca (barra lateral, cabecera
-// móvil, páginas públicas, inicio de sesión y registro) pasan por `BrandMark` y `BrandLogo`: cuando exista
-// el logotipo real basta con sustituir el interior de estos dos componentes (p. ej. por un `<img>` o un
-// SVG) y se actualiza toda la aplicación. Hoy es un símbolo PROVISIONAL: el icono de huella sobre un
-// cuadrado de los colores de marca. No es el logotipo definitivo.
+// Punto único de la marca. Todas las apariciones del logotipo (barra lateral, cabecera móvil, páginas
+// públicas, inicio de sesión y registro) pasan por `BrandMark` y `BrandLogo`.
+//
+// El logotipo es la ilustración definitiva (solo símbolo, sin texto), con fondo transparente. Se parte de
+// `docs/brand/logo-transparent-original.png` (trazo negro con canal alfa); los PNG de `assets/brand` son
+// ese mismo dibujo recortado y reescalado, sin cambiar su diseño:
+//  - `logo-256.png`: el original, con el trazo negro, para fondos claros.
+//  - `logo-light-256.png`: la misma imagen y el mismo canal alfa, solo con el trazo en `brand-100`
+//    (#d9eee3), para el fondo verde oscuro de la barra lateral (`onDark`). Sin recuadro ni fondo añadido.
 
-// Símbolo. `onDark`: sobre fondo verde oscuro (barra lateral) se invierten los colores.
+// Símbolo. Es decorativo (`alt=""`): el nombre de la aplicación lo aporta el texto o el `aria-label` del
+// enlace que lo envuelve. Sobre fondo oscuro es algo mayor (44 px frente a 40 px): el trazo claro sobre
+// verde se lee con menos contraste que el negro sobre blanco.
 export const BrandMark = ({
   onDark = false,
   size = 'md',
@@ -17,10 +24,18 @@ export const BrandMark = ({
   <span
     data-brand-mark=""
     className={`grid shrink-0 place-items-center ${
-      size === 'lg' ? 'size-14 rounded-2xl' : 'size-9 rounded-xl'
-    } ${onDark ? 'bg-brand-100 text-brand-900' : 'bg-brand-800 text-white'}`}
+      size === 'lg' ? 'size-20' : onDark ? 'size-11' : 'size-10'
+    }`}
   >
-    <Icon name="paw" className={size === 'lg' ? 'size-7' : 'size-5'} />
+    <img
+      src={onDark ? logoLightUrl : logoUrl}
+      alt=""
+      aria-hidden="true"
+      width={256}
+      height={256}
+      draggable={false}
+      className="size-full object-contain select-none"
+    />
   </span>
 );
 

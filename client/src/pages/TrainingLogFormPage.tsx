@@ -3,7 +3,7 @@ import type { TrainingLogInput } from '@dog-training/shared';
 import { useAuth } from '../auth/AuthContext';
 import { useRemote } from '../auth/useRemote';
 import { TrainingLogForm, type TrainingLogFormResult } from '../components/TrainingLogForm';
-import { Alert, Card, secondaryButtonClass } from '../components/ui';
+import { Alert, Card, backLinkClass, secondaryButtonClass } from '../components/ui';
 import { originFrom } from '../lib/navigation';
 import type { ApiOutcome } from '../services/api';
 import { createTrainingLog, getTrainingLog, updateTrainingLog } from '../services/trainingLogs';
@@ -25,7 +25,7 @@ const PageTitle = ({
   backLabel: string;
 }) => (
   <div>
-    <Link to={backTo} className="text-sm font-medium text-slate-600 hover:text-slate-900">
+    <Link to={backTo} className={backLinkClass}>
       ← {backLabel}
     </Link>
     <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>

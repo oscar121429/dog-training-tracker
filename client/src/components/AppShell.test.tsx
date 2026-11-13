@@ -148,13 +148,13 @@ describe('escritorio: barra lateral', () => {
     expect(screen.queryByRole('button', { name: 'Abrir menú' })).toBeNull();
   });
 
-  it('es la barra verde oscuro y lleva la marca con el icono de huella', async () => {
+  it('es la barra verde oscuro y lleva la marca con el logotipo', async () => {
     renderApp('/app');
     const aside = (await nav()).closest('aside');
     expect(aside?.className).toContain('bg-brand-900');
     const brand = within(aside as HTMLElement).getByRole('link', { name: 'Evolución Canina' });
     expect(brand.getAttribute('href')).toBe('/app');
-    expect(brand.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(brand.querySelector('img[aria-hidden="true"]')).not.toBeNull();
   });
 
   it.each([

@@ -13,7 +13,7 @@ import { Skeleton } from '../Loading';
 export const PetSwitcher = () => {
   const { pets, activePet, select } = useActivePet();
 
-  if (pets.status === 'loading') return <Skeleton className="h-10 w-32 rounded-xl" />;
+  if (pets.status === 'loading') return <Skeleton className="h-11 w-32 rounded-xl" />;
   if (pets.status !== 'ready' || activePet === null) return null;
 
   if (pets.data.length === 1) {
@@ -40,7 +40,7 @@ export const PetSwitcher = () => {
         id="active-pet-select"
         value={activePet.id}
         onChange={(event) => select(event.target.value)}
-        className="h-10 min-w-0 max-w-56 cursor-pointer appearance-none rounded-xl border border-line bg-surface py-0 pr-9 pl-12 text-sm font-semibold text-ink hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
+        className="h-11 min-w-0 max-w-56 cursor-pointer appearance-none rounded-xl border border-line bg-surface py-0 pr-9 pl-12 text-sm font-semibold text-ink hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
       >
         {pets.data.map((pet) => (
           <option key={pet.id} value={pet.id}>

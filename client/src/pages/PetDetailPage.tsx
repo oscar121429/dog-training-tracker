@@ -9,7 +9,7 @@ import { PetAvatar } from '../components/PetAvatar';
 import { PetDeleteControl } from '../components/PetDeleteControl';
 import { PetPhotoField } from '../components/PetPhotoField';
 import { TrainingHistory } from '../components/TrainingHistory';
-import { Alert, focusRingClass } from '../components/ui';
+import { Alert, backLinkClass, focusRingClass } from '../components/ui';
 import { formatBirthDate, formatSex, formatWeight } from '../lib/petFormat';
 import { usePetPhoto } from '../pets/usePetPhoto';
 import { getPet } from '../services/pets';
@@ -30,9 +30,7 @@ const Detail = ({ label, value }: { label: string; value: string | null }) => (
   </div>
 );
 
-const backLinkClass = `inline-flex items-center gap-1 rounded-sm text-sm font-medium text-ink-muted hover:text-ink ${focusRingClass}`;
-
-const quickLinkClass = `inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-brand-800 hover:bg-brand-50 ${focusRingClass}`;
+const quickLinkClass = `inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-brand-800 hover:bg-brand-50 ${focusRingClass}`;
 
 const PetDetailContent = ({ pet }: { pet: Pet }) => {
   const navigate = useNavigate();
@@ -53,7 +51,7 @@ const PetDetailContent = ({ pet }: { pet: Pet }) => {
         aria-label={`Ficha de ${pet.name}`}
         className="rounded-2xl border border-line bg-surface p-5 shadow-sm sm:p-6"
       >
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
           <div className="flex min-w-0 flex-1 items-center gap-4 sm:gap-5">
             <PetAvatar name={pet.name} photoUrl={photoUrl} size="xl" className="max-sm:size-16" />
             <div className="min-w-0">
@@ -67,10 +65,13 @@ const PetDetailContent = ({ pet }: { pet: Pet }) => {
               </p>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
+          {/* Móvil: «Entrenar» (principal) a todo el ancho y «Editar plan» y «Editar» en dos columnas iguales.
+              Desde `sm`, en una fila. */}
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             <ButtonLink
               to={`/app/entrenar/${encodeURIComponent(pet.id)}`}
               leading={<Icon name="activity" className="size-5" />}
+              className="col-span-2"
             >
               Entrenar
             </ButtonLink>
@@ -82,15 +83,17 @@ const PetDetailContent = ({ pet }: { pet: Pet }) => {
             </ButtonLink>
           </div>
         </div>
-        <div className="mt-5 flex flex-wrap gap-1 border-t border-line pt-4">
-          <Link to="/app/historial" className={quickLinkClass}>
-            <Icon name="clock" className="size-4" />
-            Historial
-          </Link>
-          <Link to="/app/estadisticas" className={quickLinkClass}>
-            <Icon name="chart" className="size-4" />
-            Estadísticas
-          </Link>
+        <div className="mt-5 border-t border-line pt-3 max-sm:-mb-1">
+          <div className="-ml-3 flex flex-wrap gap-1">
+            <Link to="/app/historial" className={quickLinkClass}>
+              <Icon name="clock" className="size-4" />
+              Historial
+            </Link>
+            <Link to="/app/estadisticas" className={quickLinkClass}>
+              <Icon name="chart" className="size-4" />
+              Estadísticas
+            </Link>
+          </div>
         </div>
       </section>
 

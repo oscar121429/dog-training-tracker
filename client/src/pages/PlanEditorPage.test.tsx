@@ -1007,3 +1007,148 @@ describe('PlanEditorPage: cierre de sesión con cambios sin guardar', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });
+
+// Protección de la salida JUSTO después de guardar (y tras un guardado fallido). Estas pruebas actúan en la
+// microtarea posterior al commit que muestra el resultado, antes de que React ejecute los efectos pasivos de
+// ese commit: es el instante exacto en el que fallaba, de forma intermitente, el cierre de sesión tras guardar
+// (la protección aún creía que había cambios, preguntaba y esa pregunta se cancelaba sola). Si el estado de
+// «cambios sin guardar» volviera a depender de un efecto posterior, fallarían siempre, no a veces.
+describe('PlanEditorPage: protección de la salida justo tras guardar', () => {
+  const signOutButton = () => screen.getByRole('button', { name: 'Cerrar sesión' });
+  const beforeUnload = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event;
+  };
+  const dialog = () => screen.findByRole('alertdialog', { name: 'Hay cambios sin guardar' });
+
+  // Ejecuta `action` en cuanto el commit que muestra `text` está en el DOM. Se registra ANTES que el
+  // observador de `findBy…`, así que se ejecuta antes de que el test pueda reaccionar.
+  const rightAfterCommitShowing = (text: string, action: () => void) => {
+    const observer = new MutationObserver(() => {
+      if (screen.queryByText(text) === null) return;
+      observer.disconnect();
+      action();
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return () => observer.disconnect();
+  };
+
+  it('guardar y cerrar la sesión de inmediato: cierra sin preguntar', async () => {
+    plans.replacePlan.mockResolvedValue(ok(planOf([QUIETO], ['tarde'])));
+    auth.logout.mockResolvedValue('done');
+    await renderLoaded();
+    fireEvent.click(button('Quitar Sentado'));
+    const stop = rightAfterCommitShowing('Plan guardado', () => signOutButton().click());
+    fireEvent.click(save());
+    await screen.findByText('Plan guardado');
+    expect(await screen.findByText('Pantalla de acceso')).toBeTruthy();
+    stop();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(auth.logout).toHaveBeenCalledTimes(1);
+  });
+
+  it('guardar y navegar a otra pantalla de inmediato: navega sin avisar', async () => {
+    plans.replacePlan.mockResolvedValue(ok(planOf([QUIETO], ['tarde'])));
+    const router = await renderLoaded();
+    fireEvent.click(button('Quitar Sentado'));
+    const stop = rightAfterCommitShowing('Plan guardado', () =>
+      screen.getByRole('link', { name: 'Mis mascotas' }).click(),
+    );
+    fireEvent.click(save());
+    await screen.findByText('Plan guardado');
+    expect(await screen.findByText('Lista de mascotas')).toBeTruthy();
+    stop();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(router.state.location.pathname).toBe('/app/mascotas');
+  });
+
+  it('guardar y recargar de inmediato: el navegador no avisa', async () => {
+    plans.replacePlan.mockResolvedValue(ok(planOf([QUIETO], ['tarde'])));
+    await renderLoaded();
+    fireEvent.click(button('Quitar Sentado'));
+    let prevented: boolean | null = null;
+    const stop = rightAfterCommitShowing('Plan guardado', () => {
+      prevented = beforeUnload().defaultPrevented;
+    });
+    fireEvent.click(save());
+    await screen.findByText('Plan guardado');
+    stop();
+    expect(prevented).toBe(false);
+  });
+
+  it('con cambios pendientes sigue protegido: el cierre de sesión pregunta y no toca la sesión', async () => {
+    auth.logout.mockResolvedValue('done');
+    await renderLoaded();
+    fireEvent.click(button('Quitar Sentado'));
+    expect(beforeUnload().defaultPrevented).toBe(true);
+    fireEvent.click(signOutButton());
+    await dialog();
+    expect(auth.logout).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Seguir editando' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Mis mascotas' }));
+    await dialog();
+  });
+
+  it('un guardado fallido conserva la protección: el aviso del navegador, el enlace y el cierre de sesión siguen activos', async () => {
+    plans.replacePlan.mockResolvedValue({ kind: 'error' });
+    auth.logout.mockResolvedValue('done');
+    await renderLoaded();
+    fireEvent.click(button('Quitar Sentado'));
+    fireEvent.click(save());
+    expect((await screen.findByRole('alert')).textContent).toContain('Tus cambios se conservan');
+    expect(screen.getByText('Hay cambios sin guardar')).toBeTruthy();
+    expect(beforeUnload().defaultPrevented).toBe(true);
+
+    fireEvent.click(signOutButton());
+    await dialog();
+    expect(auth.logout).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Seguir editando' }));
+
+    fireEvent.click(screen.getByRole('link', { name: 'Mis mascotas' }));
+    await dialog();
+    expect(screen.queryByText('Lista de mascotas')).toBeNull();
+  });
+
+  it('guardar y volver a editar: lo nuevo vuelve a estar protegido en el mismo instante', async () => {
+    plans.replacePlan.mockResolvedValue(ok(planOf([QUIETO], ['tarde'])));
+    auth.logout.mockResolvedValue('done');
+    await renderLoaded();
+    fireEvent.click(button('Quitar Sentado'));
+    fireEvent.click(save());
+    await screen.findByText('Plan guardado');
+    expect(beforeUnload().defaultPrevented).toBe(false);
+
+    fireEvent.click(button('Quitar Quieto'));
+    expect(beforeUnload().defaultPrevented).toBe(true);
+    fireEvent.click(signOutButton());
+    await dialog();
+    expect(auth.logout).not.toHaveBeenCalled();
+  });
+
+  it('guardado repetido sin cambios nuevos: no vuelve a enviar y sigue sin avisar', async () => {
+    plans.replacePlan.mockResolvedValue(ok(planOf([QUIETO], ['tarde'])));
+    auth.logout.mockResolvedValue('done');
+    await renderLoaded();
+    fireEvent.click(button('Quitar Sentado'));
+    fireEvent.click(save());
+    await screen.findByText('Plan guardado');
+    expect(save().disabled).toBe(true);
+
+    fireEvent.click(save());
+    fireEvent.click(save());
+    expect(plans.replacePlan).toHaveBeenCalledTimes(1);
+    expect(beforeUnload().defaultPrevented).toBe(false);
+
+    // Un segundo ciclo editar-guardar también deja la protección limpia, y se cierra sin preguntar.
+    plans.replacePlan.mockResolvedValue(ok(planOf([], ['tarde'])));
+    fireEvent.click(button('Quitar Quieto'));
+    const stop = rightAfterCommitShowing('Plan guardado', () => signOutButton().click());
+    fireEvent.click(save());
+    await waitFor(() => expect(plans.replacePlan).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Pantalla de acceso')).toBeTruthy();
+    stop();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(auth.logout).toHaveBeenCalledTimes(1);
+  });
+});

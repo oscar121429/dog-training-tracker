@@ -20,7 +20,7 @@ export const PasswordField = (props: PasswordFieldProps) => {
           aria-pressed={visible}
           aria-label={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
           onClick={() => setVisible((value) => !value)}
-          className={`rounded-md p-1.5 text-ink-muted hover:text-ink ${focusRingClass}`}
+          className={`grid size-11 place-items-center rounded-lg text-ink-muted hover:text-ink ${focusRingClass}`}
         >
           <Icon name={visible ? 'eyeOff' : 'eye'} className="size-5" />
         </button>

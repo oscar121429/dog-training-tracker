@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { backLinkClass } from './ui';
 
 // Cabecera de página: enlace de vuelta opcional, título (el `h1` de la pantalla), descripción y hasta dos
 // acciones. En móvil el título y las acciones se apilan y las acciones pueden pasar a otra línea; los
@@ -26,10 +27,7 @@ export const PageHeader = ({
 }: PageHeaderProps) => (
   <header className="space-y-3">
     {back && (
-      <Link
-        to={back.to}
-        className="inline-flex items-center gap-1 rounded-sm text-sm font-medium text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
-      >
+      <Link to={back.to} className={backLinkClass}>
         <span aria-hidden="true">←</span>
         {back.label}
       </Link>

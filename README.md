@@ -1,6 +1,6 @@
 # Dog Training App
 
-Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap y parte de la Fase 5 (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). Está implementada la **planificación diaria por turnos**: un plan común de hasta 30 ejercicios por mascota, cuatro turnos (Casa, Mañana, Tarde y Noche) con estado y puntuaciones independientes, el **editor del plan** (`/app/mascotas/:petId/plan`) y la pantalla **«Entrenar»** (`/app/entrenar`), donde se puntúa cada ejercicio por turno y fecha (hoy y los 30 días anteriores). Hay un acceso «Entrenar» en el menú y en la ficha de cada mascota. Las pantallas del plan y de «Entrenar» están probadas con tests unitarios y, el 4 de noviembre de 2026, se verificaron **manualmente en un navegador real** contra `dogapp_dev` (E8 completada funcionalmente; ver «Verificación manual (E8)»); sus migraciones (`add-training-shifts` y `unify-plan-across-shifts`) ya están aplicadas en `dogapp_dev` y en `dogapp_test` (ver «Migraciones» y `docs/roadmap.md`). La **Fase 5 (panel de progreso) está en curso**: ya existen la página **«Estadísticas»** (`/app/estadisticas`, con la evolución de las puntuaciones de 0 a 4 y un resumen semanal por mascota y ejercicio, calculados solo con registros reales; API `GET /api/pets/:petId/stats`) y un **Inicio** con la actividad, el progreso y los últimos entrenamientos de la mascota elegida. Ambas pantallas están probadas con tests unitarios (la agregación SQL, además, con un test de integración contra `dogapp_test`) y **no se han verificado a mano en un navegador**. Las mascotas pueden tener una **fotografía de perfil** (ver «Fotografías de las mascotas»). Quedan por decidir otras métricas del panel (ver `docs/roadmap.md`) y la preparación para producción (Fase 6).
+Aplicación web multiusuario para el seguimiento del adiestramiento canino. Estado actual: implementadas las Fases 0 a 4 del roadmap y parte de la Fase 5 (cimientos, autenticación con verificación de correo, mascotas, catálogo de ejercicios y registro de sesiones de entrenamiento). Está implementada la **planificación diaria por turnos**: un plan común de hasta 30 ejercicios por mascota, cuatro turnos (Casa, Mañana, Tarde y Noche) con estado y puntuaciones independientes, el **editor del plan** (`/app/mascotas/:petId/plan`) y la pantalla **«Entrenar»** (`/app/entrenar`), donde se puntúa cada ejercicio por turno y fecha (hoy y los 30 días anteriores). Hay un acceso «Entrenar» en el menú y en la ficha de cada mascota. Las pantallas del plan y de «Entrenar» están probadas con tests unitarios y, el 4 de noviembre de 2026, se verificaron **manualmente en un navegador real** contra `dogapp_dev` (E8 completada funcionalmente; ver «Verificación manual (E8)»); sus migraciones (`add-training-shifts` y `unify-plan-across-shifts`) ya están aplicadas en `dogapp_dev` y en `dogapp_test` (ver «Migraciones» y `docs/roadmap.md`). La **Fase 5 (panel de progreso) está en curso**: ya existen la página **«Estadísticas»** (`/app/estadisticas`, con la evolución de las puntuaciones de 0 a 4 y un resumen semanal por mascota y ejercicio, calculados solo con registros reales; API `GET /api/pets/:petId/stats`) y un **Inicio** con la actividad, el progreso y los últimos entrenamientos de la mascota elegida. Ambas pantallas están probadas con tests unitarios (la agregación SQL, además, con un test de integración contra `dogapp_test`) y **no se han verificado a mano en un navegador**. Las mascotas pueden tener una **fotografía de perfil** (ver «Fotografías de las mascotas»). El **logotipo definitivo** está integrado y la interfaz móvil se auditó y se corrigió el 13 de noviembre de 2026 (ver «Marca e interfaz móvil»). Quedan por decidir otras métricas del panel (ver `docs/roadmap.md`) y la preparación para producción (Fase 6).
 
 ## Requisitos
 
@@ -108,7 +108,12 @@ Vitest + Supertest en `server/` (el mismo comando ejecuta también los tests del
 necesitan `.env` ni PostgreSQL: usan `createApp({ checkDatabase })` con una comprobación simulada y no
 abren puertos.
 
-Última validación reportada (4 de noviembre de 2026): **2328 tests unitarios correctos** (`npm test`, 98
+Validación unitaria actual (13 de noviembre de 2026): **2841 tests en 131 archivos, correctos** en 20 de 20
+ejecuciones consecutivas de la suite completa (10 de ellas con la CPU saturada a propósito), además de
+`typecheck`, `lint`, `format:check` y `build` sin errores. No se repitieron los tests de integración: los cambios
+de esa jornada solo tocan el cliente.
+
+Validación anterior (4 de noviembre de 2026; la de integración sigue siendo la última): **2328 tests unitarios correctos** (`npm test`, 98
 archivos) y `npm run build` correcto. De integración, los **19 archivos** se ejecutaron **individualmente**
 con `--project integration` contra PostgreSQL real (`dogapp_test`, recreada y marcada), con **440 tests
 superados y 0 fallidos**: los otros 17 archivos suman 337 y los dos archivos de
@@ -133,15 +138,15 @@ barra superior se trunca en vista móvil (ver `docs/roadmap.md`).
 
 ### Pruebas de integración (con PostgreSQL)
 
-> **Estado (4 de noviembre de 2026):** `dogapp_test` se recreó vacía, con las 8 migraciones aplicadas, y está
+> **Estado (4 de noviembre de 2026):** `dogapp_test` se recreó vacía, con las 8 migraciones que entonces existían aplicadas, y está
 > marcada como desechable. Ya no contiene la copia de los datos de desarrollo que se usó para ensayar la
 > migración de `dogapp_dev`. `npm run test:int` es seguro de ejecutar **solo** mientras `TEST_DATABASE_URL`
 > apunte a esa base marcada, porque **vacía todas sus tablas**. Los 19 archivos de integración se han
 > ejecutado individualmente contra ella (440 tests superados, 0 fallidos); no consta una pasada completa de
-> `npm run test:int`. Tras esas ejecuciones la base quedó con las 8 migraciones aplicadas y en orden, la marca
+> `npm run test:int`. Tras esas ejecuciones la base quedó con las 8 migraciones entonces existentes aplicadas y en orden, la marca
 > intacta, las tablas de aplicación vacías y sin restricciones temporales, tablas auxiliares ni conexiones
 > abiertas. `dogapp_dev` no se modificó. No marques como desechable ninguna base con datos que quieras conservar. La copia de seguridad de
-> `dogapp_dev` está fuera del repositorio.
+> `dogapp_dev` está fuera del repositorio. Hoy, con `create-pet-photos`, `dogapp_test` tiene las 9 migraciones.
 
 Usan una base **independiente y desechable** cuyo nombre debe terminar en `_test` y que debe llevar una
 **marca** en su propio comentario. Si necesitas crearla de nuevo, hazlo una vez con un superusuario de
@@ -200,16 +205,54 @@ sin fotografía, o si la imagen no carga, se ve el avatar predeterminado (huella
 
 ### Estado de la verificación de las fotografías
 
-- Probadas con tests unitarios (2826 en total en el proyecto) y con **18 tests de integración contra
+- Probadas con tests unitarios (2841 en total en el proyecto el 13 de noviembre de 2026) y con **18 tests de integración contra
   `dogapp_test`** (subir, consultar, sustituir, eliminar, aislamiento, validación, restricciones de la tabla,
   `ON DELETE CASCADE`, ETag y caché); la suite de integración completa (473 tests) pasa en `dogapp_test`.
-- La migración `create-pet-photos` **se ha ejecutado y validado solo en `dogapp_test`**. **No está aplicada
-  en `dogapp_dev`**: hasta aplicarla (con autorización expresa, copia de seguridad y la API parada), la API
-  contra `dogapp_dev` fallará al listar mascotas.
+- La migración `create-pet-photos` se validó en `dogapp_test` y **se aplicó en `dogapp_dev` el 13 de noviembre de 2026** (comprobaciones previas, copia de seguridad fuera del repositorio verificada con `pg_restore --list` y la API parada). Tras migrar, `dogapp_dev` tiene 9 migraciones, `pet_photos` existe y está vacía, y los datos existentes siguen intactos.
 - Las capturas visuales del recorte y de las pantallas se hicieron con **datos simulados** (navegador de
   escritorio sin cabeza y una API falsa), sin base de datos. Los gestos táctiles se simularon con eventos
   táctiles: **no se ha probado con un teléfono físico** (ni con su cámara real ni con fotos reales de móvil),
   y **no se ha hecho una validación visual contra `dogapp_dev`**.
+
+## Marca e interfaz móvil
+
+**Logotipo.** El logotipo definitivo es solo símbolo (sin texto) y se integra por un único punto,
+`client/src/components/BrandLogo.tsx` (`BrandMark` y `BrandLogo`). Recursos:
+
+- `client/src/assets/brand/logo-256.png`: PNG transparente con el trazo negro del original, para fondos claros
+  (cabecera pública y móvil, pantallas de acceso).
+- `client/src/assets/brand/logo-light-256.png`: el mismo dibujo y el mismo canal alfa con el trazo en `brand-100`
+  (`#d9eee3`), para el verde oscuro de la barra lateral. Solo cambia el color del trazo.
+- `client/public/`: `favicon.ico`, `favicon-32.png`, `favicon-48.png` y `apple-touch-icon.png` (sobre fondo blanco).
+- `docs/brand/`: los originales de partida (ver `docs/brand/README.md`).
+
+Limitaciones conocidas: a 16 px el favicon es poco legible (el dibujo es de trazo fino); una variante simplificada
+requeriría un diseño nuevo. Para que el correo de verificación muestre el logotipo hay que publicarlo en una URL
+pública https y ponerla en `EMAIL_LOGO_URL`.
+
+**Interfaz móvil.** El 13 de noviembre de 2026 se auditó la interfaz a 320, 375, 390, 430 y 768 px. Criterios que
+quedan aplicados y que conviene mantener:
+
+- Zonas táctiles de al menos 44 px en móvil (< `sm`): botones (`buttonSizeClasses`), campos de formulario, selector
+  de mascota, enlaces «← Volver» (`backLinkClass`) y acciones de fila (`rowActionClass`), todo en `components/ui.tsx`.
+- Toda rejilla de una sola columna en móvil lleva `grid-cols-1` explícito: sin él, la pista toma el ancho mínimo
+  del contenido y un texto largo desborda la pantalla.
+- La tarjeta del historial (`TrainingHistory`) tiene la puntuación en su propio elemento, alineada a la derecha.
+- Los nombres largos se parten en dos líneas (`line-clamp-2`) en lugar de cortarse con «…».
+- Las cabeceras de «Mascota activa» (panel) y de la ficha de mascota pasan a disposición en fila desde `lg`, no desde
+  `sm`: con la barra lateral visible (desde 768 px) el contenido es mucho más estrecho que la pantalla, y en fila el
+  nombre se partía letra a letra y los botones tapaban el texto.
+
+Cómo se verificó: Chrome real sin cabeza, con una API simulada y sin base de datos, y mediciones automáticas de
+desbordes y zonas táctiles; **no** con un teléfono físico ni con lectores de pantalla. Sin resolver: las
+etiquetas de la barra inferior miden 11 px (a 12 px «Estadísticas» no cabe a 320 px) y los enlaces dentro de
+texto corrido siguen por debajo de 44 px.
+
+**Protección de cambios sin guardar.** `useUnsavedChangesGuard` publica el estado de «hay cambios» en la fase de
+commit (`useLayoutEffect`) y el bloqueo del router y el aviso de recarga lo leen al decidir. Antes lo hacían en un
+efecto posterior y, justo tras guardar, un clic en «Cerrar sesión» o en un enlace no hacía nada. Tiene pruebas
+específicas: `lib/useUnsavedChangesGuard.test.tsx` y el bloque «protección de la salida justo tras guardar» de
+`pages/PlanEditorPage.test.tsx`. Ver `docs/architecture.md`.
 
 ## Correo de verificación
 
@@ -278,14 +321,13 @@ Migraciones actuales:
     el estado de los turnos.
   - Su `down` no destruye datos, pero es **aproximado**: copia la lista común, con su orden, a los cuatro
     turnos.
-- `1793800000000_create-pet-photos`: **aplicada solo en `dogapp_test`; pendiente en `dogapp_dev`**. Crea la
+- `1793800000000_create-pet-photos`: **aplicada en `dogapp_dev` (13 de noviembre de 2026) y en `dogapp_test`**. Crea la
   tabla `pet_photos` (migración **aditiva**: no toca `pets` ni ningún dato): una fila por mascota
   (`pet_id` es la clave primaria), FK compuesta `(pet_id, user_id)` hacia `pets (id, user_id)` con
   `ON DELETE CASCADE`, `CHECK` de tipo (JPEG, PNG, WebP), tamaño (≤ 512 KB y igual a la longitud real de
   los datos) y dimensiones (64–1024 px, cuadrada) e índice por usuario. Su `down` se niega a revertir si
   hay fotografías.
-- **Estado de las bases de datos:** `dogapp_dev` tiene aplicadas 8 migraciones (todas salvo
-  `create-pet-photos`) y `dogapp_test`, las 9. El 4 de noviembre de 2026 se migró `dogapp_dev` con una copia de seguridad previa y un ensayo en
+- **Estado de las bases de datos:** `dogapp_dev` y `dogapp_test` tienen aplicadas las 9 migraciones. El 4 de noviembre de 2026 se migró `dogapp_dev` con una copia de seguridad previa y un ensayo en
   `dogapp_test`: los registros existentes quedaron con `shift = NULL` y cada mascota con sus cuatro turnos
   activos y un plan vacío. Cuando una base de desarrollo tiene planes o puntuaciones por turno, el `down`
   de `add-training-shifts` se niega a revertir (protege los datos): la vía de retorno es una copia de

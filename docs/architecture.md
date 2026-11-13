@@ -670,6 +670,22 @@ usar `useBlocker`, que un `BrowserRouter` no admite.
   llamar a `signOut()`, y solo tras un cierre confirmado llama a `release()` para que el propio guardián no
   bloquee el `navigate('/login')` posterior. Fuera del proveedor (pantallas públicas) no hace nada.
 
+**Coherencia con el estado de la pantalla.** `dirty` es el estado del render, pero el cierre de sesión, `useBlocker` y
+`beforeunload` lo consultan después, desde eventos. Antes se publicaba en un `useEffect` (y `useBlocker` registra
+su función en otro `useEffect`): los efectos pasivos de una actualización que llega tras un `await`, como «Plan
+guardado», se ejecutan en una tarea posterior al commit. En ese intervalo la pantalla ya estaba limpia pero la
+protección creía que había cambios, así que un clic en «Cerrar sesión» o en un enlace abría un aviso que el propio
+efecto cancelaba después con `false`; `useSignOut` lo leía como «quedarse» y no cerraba la sesión (fallo
+intermitente del test «tras guardar, cerrar la sesión ya no pregunta»). Ahora `active` se guarda en `activeRef` y
+se registra en un `useLayoutEffect`, que se ejecuta de forma síncrona dentro del commit; `shouldBlock` y el
+`beforeunload` son funciones estables que leen `activeRef` al decidir. La protección con cambios reales no cambia.
+Pruebas: `lib/useUnsavedChangesGuard.test.tsx` (reacciona en la microtarea posterior al commit, el instante exacto del
+fallo; falla siempre sin la corrección) y el bloque «protección de la salida justo tras guardar» de
+`pages/PlanEditorPage.test.tsx`. Verificado también en Chrome real: sin la corrección, tras guardar, cerrar sesión y
+navegar no hacían nada en 20 de 20 intentos; con ella, funcionan 20 de 20, y con cambios pendientes el aviso sigue
+apareciendo. Una persona no puede hacer clic en ese intervalo (dura una tarea del navegador); sí lo pueden hacer
+automatismos o la doble activación.
+
 **Aviso de salida** (`components/UnsavedChangesDialog.tsx`, reutilizado por el editor del plan y por
 «Entrenar»; sus textos se personalizan con las props opcionales `title`, `description`, `stayLabel` y
 `leaveLabel`, y los predeterminados son los del editor del plan): diálogo modal (`role="alertdialog"`,
@@ -800,7 +816,8 @@ que siempre se repite en el servidor.
   `EXERCISE_NOT_IN_PLAN`, 404 de puntuación inexistente, aislamiento entre personas, protecciones y fechas, y
   que el borrado libre del Historial (`DELETE /api/training-logs/:id`) sigue eliminando cualquier registro
   propio con independencia de su fecha, turno y plan.
-- **Última validación reportada (4 de noviembre de 2026): 2328 tests unitarios correctos** (`npm test`, 98
+- **Última validación unitaria (13 de noviembre de 2026): 2841 tests en 131 archivos, correctos** en 20 de 20 ejecuciones de la suite completa (10 con la CPU saturada a propósito); `typecheck`, `lint`, `format:check` y `build` sin errores. No se repitió la integración.
+- **Validación anterior (4 de noviembre de 2026): 2328 tests unitarios correctos** (`npm test`, 98
   archivos) y `npm run build` correcto. Los 408 tests de integración de la validación del 3 de noviembre ya
   no son una referencia actual (ver la validación siguiente). Son cifras puntuales de esas ejecuciones, no
   una garantía actual: pueden cambiar con cualquier modificación posterior.
@@ -878,8 +895,7 @@ base desechable. Medidas implementadas (`server/vitest.config.ts` y `server/src/
 ### Pendiente (no implementado)
 
 - Verificar «Entrenar» y el editor del plan con lectores de pantalla (NVDA, Narrador) y con zoom.
-- **H1 (cosmética):** la fecha de la barra superior (`formatToday` en `AppShell.tsx`) se trunca en vista
-  móvil (~375 px); la función está exportada y la usan tests.
+- ~~**H1 (cosmética):** la fecha de la barra superior se truncaba en vista móvil.~~ Resuelta: en móvil se muestra `formatTodayShort` («vie, 13 nov») y `formatToday` solo desde `sm`.
 - Las dos tarjetas de solo lectura (`ReadOnlyEntryCard` y `DisabledShiftEntryCard`) tienen cierta duplicación.
 - El bundle del cliente supera los 500 kB de los que avisa Vite (558 kB el 4 de noviembre de 2026).
 - Ajustar los textos de borrado de mascota (también se elimina su plan) y de ejercicio (sale de los
@@ -989,7 +1005,7 @@ de `pets`, sin almacenamiento externo.
 
 ### Modelo de datos (`pet_photos`)
 
-Migración `1793800000000_create-pet-photos` (aditiva).
+Migración `1793800000000_create-pet-photos` (aditiva), aplicada en `dogapp_dev` (13 de noviembre de 2026) y en `dogapp_test`.
 
 | Columna                    | Tipo        | Notas                                                   |
 | -------------------------- | ----------- | ------------------------------------------------------- |
@@ -1077,11 +1093,27 @@ orientación EXIF subida directamente a la API se vería sin girar; el cliente y
   de la tabla en SQL y `ON DELETE CASCADE`.
 - **Qué NO se ha hecho:** las capturas visuales (1280, 820, 390 y 320 px) usaron datos simulados y una API falsa,
   sin base de datos; los gestos táctiles se simularon con eventos táctiles de Chrome sin cabeza; **no se ha
-  probado con un teléfono físico** ni con la cámara real; **no hay validación visual contra `dogapp_dev`**. La
-  migración se ejecutó y validó en `dogapp_test`; en `dogapp_dev` está pendiente.
+  probado con un teléfono físico** ni con la cámara real; **no hay validación visual contra `dogapp_dev`**. La migración se ejecutó y validó en `dogapp_test` y se aplicó en `dogapp_dev` el 13 de noviembre de 2026, pero sigue sin validarse visualmente con una fotografía real en `dogapp_dev`.
 - **Migraciones en tests:** `testing/migrationOrder.ts` hace que los tests que revierten una migración concreta
   reviertan antes las posteriores y restauren siempre todas (`node-pg-migrate` comprueba el orden también al
   revertir). Lo prueban `migrationOrder.test.ts` y `migrationOrder.int.test.ts`.
+
+## Marca e interfaz móvil
+
+- **Marca:** `components/BrandLogo.tsx` es el único punto de integración. `BrandMark` pinta `assets/brand/logo-256.png`
+  (trazo negro transparente) y, con `onDark`, `logo-light-256.png` (mismo dibujo en `brand-100`, sin pieza de fondo)
+  a 44 px; la imagen es decorativa (`alt=""`) porque el nombre lo da el texto o el `aria-label` del enlace.
+- **Zonas táctiles:** `buttonSizeClasses` añade `max-sm:min-h-11`; los campos (`TextField`, `SelectField`,
+  `TextAreaField`) llevan `min-h-11`; `backLinkClass` y `rowActionClass` (en `ui.tsx`) dan 44 px a los enlaces
+  «← Volver» y a las acciones de fila. En `sm` o más, los botones vuelven a su tamaño compacto.
+- **Rejillas:** una rejilla que en móvil tiene una sola columna lleva `grid-cols-1` (pista `minmax(0, 1fr)`); sin
+  él, el ancho mínimo del contenido (un nombre largo con `truncate`, por ejemplo) ensancha la pista y desborda.
+- **Historial:** `TrainingHistory` usa una rejilla con la puntuación en su propio elemento (una columna en móvil,
+  dos desde `sm`), de modo que su posición no depende de la longitud de ningún texto.
+- **Puntos de cambio y barra lateral:** desde `md` (768 px) la barra lateral ocupa 256 px, así que un punto de
+  cambio `sm:` mide el ancho de la pantalla, no el del contenido. Las cabeceras de «Mascota activa» (`DashboardPage`)
+  y de la ficha (`PetDetailPage`) cambian a fila con `lg:` por ese motivo.
+- **Aviso de cambios sin guardar:** ver «Coherencia con el estado de la pantalla», más arriba.
 
 ## Pendiente para fases posteriores
 

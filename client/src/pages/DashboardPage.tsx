@@ -37,7 +37,7 @@ import { listTrainingLogs, type TrainingLogPage } from '../services/trainingLogs
 const RECENT_LOGS = 5;
 const PERIOD_TEXT = 'últimos 30 días';
 
-const inlineLinkClass = `mt-3 inline-block rounded-sm text-sm font-medium text-brand-800 underline underline-offset-2 hover:text-brand-900 ${focusRingClass}`;
+const inlineLinkClass = `mt-1 -mb-1 inline-flex min-h-11 items-center rounded-sm text-sm font-medium text-brand-800 underline underline-offset-2 hover:text-brand-900 ${focusRingClass}`;
 
 const SummaryCard = ({
   icon,
@@ -115,18 +115,18 @@ const ActivePetCard = ({ pet, pets }: { pet: Pet; pets: PetsState }) => {
       aria-labelledby="active-pet-title"
       className="rounded-2xl border border-line bg-surface p-5 shadow-sm sm:p-6"
     >
-      <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
         <div className="flex min-w-0 flex-1 items-center gap-4 sm:gap-5">
           <PetAvatar name={pet.name} photoUrl={pet.photoUrl} size="xl" className="max-sm:size-16" />
           <div className="min-w-0">
             <p className="text-sm font-medium text-ink-muted">Mascota activa</p>
             <h2
               id="active-pet-title"
-              className="truncate text-2xl font-bold tracking-tight text-ink sm:text-3xl"
+              className="text-2xl font-bold tracking-tight break-words text-ink sm:text-3xl"
             >
               {pet.name}
             </h2>
-            <p className="mt-0.5 truncate text-ink-muted">
+            <p className="mt-0.5 line-clamp-2 break-words text-ink-muted">
               {details.length > 0 ? details.join(' · ') : 'Sin más datos'}
             </p>
             <p className="mt-1 text-sm text-ink-muted">
@@ -229,7 +229,7 @@ const Overview = ({
       )}
       {pet && <ActivePetCard pet={pet} pets={pets} />}
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <div className="grid grid-cols-2 gap-3 sm:gap-4">
             <SummaryCard icon="activity" label="Actividad" {...activity} />
@@ -317,7 +317,9 @@ const Overview = ({
                       className="flex items-center justify-between gap-4 px-5 py-3.5"
                     >
                       <div className="min-w-0">
-                        <p className="truncate font-semibold text-ink">{log.exerciseName}</p>
+                        <p className="line-clamp-2 font-semibold break-words text-ink">
+                          {log.exerciseName}
+                        </p>
                         <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-muted">
                           <span>{formatTrainedOn(log.trainedOn)}</span>
                           <LogShiftBadge shift={log.shift} />
@@ -329,10 +331,10 @@ const Overview = ({
                     </li>
                   ))}
                 </ul>
-                <div className="border-t border-line px-5 py-3">
+                <div className="border-t border-line px-5 py-0.5">
                   <Link
                     to="/app/historial"
-                    className={`rounded-sm text-sm font-medium text-brand-800 underline underline-offset-2 hover:text-brand-900 ${focusRingClass}`}
+                    className={`inline-flex min-h-11 items-center rounded-sm text-sm font-medium text-brand-800 underline underline-offset-2 hover:text-brand-900 ${focusRingClass}`}
                   >
                     Ver todo el historial
                   </Link>

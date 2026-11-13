@@ -5,7 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useRemote } from '../auth/useRemote';
 import { CategoryBadge, ScopeBadge } from '../components/ExerciseBadges';
 import { TrainingHistory } from '../components/TrainingHistory';
-import { Alert, Card, buttonClass, secondaryButtonClass } from '../components/ui';
+import { Alert, Card, backLinkClass, buttonClass, secondaryButtonClass } from '../components/ui';
 import { DIFFICULTY_LABELS } from '../lib/exerciseFormat';
 import { deleteExercise, getExercise } from '../services/exercises';
 
@@ -100,10 +100,7 @@ export const ExerciseDetailPage = () => {
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <Link
-        to="/app/ejercicios"
-        className="text-sm font-medium text-slate-600 hover:text-slate-900"
-      >
+      <Link to="/app/ejercicios" className={backLinkClass}>
         ← Ejercicios
       </Link>
 

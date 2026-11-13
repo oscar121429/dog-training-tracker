@@ -199,7 +199,7 @@ export const ScoreTable = ({
   subject: string;
 }) => (
   <details className="rounded-xl border border-line bg-canvas px-4 py-3 text-sm">
-    <summary className="cursor-pointer rounded-sm font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700">
+    <summary className="-my-3 cursor-pointer rounded-sm py-3 font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700">
       Ver los datos de la gráfica en una tabla
     </summary>
     <div className="mt-3 max-h-80 overflow-auto rounded-lg bg-surface">
@@ -207,25 +207,28 @@ export const ScoreTable = ({
         <caption className="sr-only">Puntuación media diaria de {subject}</caption>
         <thead className="sticky top-0 bg-surface">
           <tr className="border-b border-line text-ink-muted">
-            <th scope="col" className="px-3 py-2 font-medium">
+            <th scope="col" className="px-2 py-2 font-medium sm:px-3">
               Fecha
             </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Media (0 a 4)
+            <th scope="col" className="px-2 py-2 font-medium sm:px-3">
+              Media<span className="max-sm:sr-only"> (0 a 4)</span>
             </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Puntuaciones
+            <th scope="col" className="px-2 py-2 font-medium sm:px-3">
+              <span aria-hidden="true" className="sm:hidden">
+                Punt.
+              </span>
+              <span className="max-sm:sr-only">Puntuaciones</span>
             </th>
           </tr>
         </thead>
         <tbody>
           {points.map((point) => (
             <tr key={point.date} className="border-b border-line/60 last:border-0">
-              <th scope="row" className="px-3 py-2 font-normal whitespace-nowrap">
+              <th scope="row" className="px-2 py-2 font-normal whitespace-nowrap sm:px-3">
                 {formatShortDate(point.date, true)}
               </th>
-              <td className="px-3 py-2">{formatAverage(point.averageScore)}</td>
-              <td className="px-3 py-2">{point.scoreCount}</td>
+              <td className="px-2 py-2 sm:px-3">{formatAverage(point.averageScore)}</td>
+              <td className="px-2 py-2 sm:px-3">{point.scoreCount}</td>
             </tr>
           ))}
         </tbody>

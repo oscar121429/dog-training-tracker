@@ -27,7 +27,7 @@ interface PlanListProps {
 
 const actionButtonClass = `${secondaryButtonClass} gap-1.5 px-3 py-2 text-sm`;
 const removeButtonClass =
-  'inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:cursor-not-allowed disabled:opacity-60';
+  'inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-semibold max-sm:min-h-11 text-red-700 transition hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:cursor-not-allowed disabled:opacity-60';
 
 const countText = (count: number): string =>
   count === 0

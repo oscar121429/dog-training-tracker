@@ -3,7 +3,7 @@ import type { ExerciseInput } from '@dog-training/shared';
 import { useAuth } from '../auth/AuthContext';
 import { useRemote } from '../auth/useRemote';
 import { ExerciseForm, type ExerciseFormResult } from '../components/ExerciseForm';
-import { Alert, Card, secondaryButtonClass } from '../components/ui';
+import { Alert, Card, backLinkClass, secondaryButtonClass } from '../components/ui';
 import type { ApiOutcome } from '../services/api';
 import { createExercise, getExercise, updateExercise } from '../services/exercises';
 
@@ -24,7 +24,7 @@ const PageTitle = ({
   backLabel: string;
 }) => (
   <div>
-    <Link to={backTo} className="text-sm font-medium text-slate-600 hover:text-slate-900">
+    <Link to={backTo} className={backLinkClass}>
       ← {backLabel}
     </Link>
     <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>

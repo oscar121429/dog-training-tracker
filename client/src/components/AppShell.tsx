@@ -70,7 +70,7 @@ const AppFrame = () => {
               <Link
                 to="/app"
                 aria-label="Evolución Canina, ir al inicio"
-                className="rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
+                className="grid size-11 shrink-0 place-items-center rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
               >
                 <BrandMark />
               </Link>

@@ -3,8 +3,8 @@ import { BrandMark } from './BrandLogo';
 import { Icon, type IconName } from './icons';
 
 // Tarjeta de las pantallas de acceso (inicio de sesión, registro y verificación del correo): columna
-// centrada y estrecha, tarjeta blanca con borde suave, cabecera con el símbolo de la marca (el espacio del
-// logotipo definitivo: ver BrandLogo.tsx) o un icono de estado, título (el `h1`), descripción opcional y,
+// centrada y estrecha, tarjeta blanca con borde suave, cabecera con el logotipo de la marca (ver
+// BrandLogo.tsx) o un icono de estado, título (el `h1`), descripción opcional y,
 // bajo la tarjeta, un pie con el enlace a la pantalla hermana.
 
 type Tone = 'success' | 'danger' | 'info';

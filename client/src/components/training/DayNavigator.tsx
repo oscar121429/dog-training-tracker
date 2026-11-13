@@ -79,7 +79,7 @@ export const DayNavigator = ({ date, onChange, now, disabled = false }: DayNavig
 
   return (
     <nav aria-label="Navegación por días" className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="grid grid-cols-[1fr_1fr_auto] items-center gap-2 sm:flex sm:flex-wrap">
         <button
           type="button"
           className={secondaryButtonClass}
@@ -93,7 +93,7 @@ export const DayNavigator = ({ date, onChange, now, disabled = false }: DayNavig
           <span className="ml-2 hidden sm:inline">Anterior</span>
         </button>
 
-        <p className="min-w-0 flex-1 text-center">
+        <p className="order-first col-span-3 min-w-0 text-center sm:order-none sm:col-span-1 sm:flex-1">
           {valid ? (
             <>
               <time dateTime={date} className="font-semibold text-slate-900">

@@ -12,7 +12,7 @@ import { ExercisePicker } from '../components/plan/ExercisePicker';
 import { PlanList } from '../components/plan/PlanList';
 import { ShiftToggles } from '../components/plan/ShiftToggles';
 import { UnsavedChangesDialog } from '../components/UnsavedChangesDialog';
-import { Alert, Card, buttonClass, secondaryButtonClass } from '../components/ui';
+import { Alert, Card, backLinkClass, buttonClass, secondaryButtonClass } from '../components/ui';
 import {
   addExercise,
   canAddExercise,
@@ -66,10 +66,7 @@ export const PlanEditorPage = () => {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <Link
-        to={`/app/mascotas/${encodeURIComponent(petId)}`}
-        className="text-sm font-medium text-slate-600 hover:text-slate-900"
-      >
+      <Link to={`/app/mascotas/${encodeURIComponent(petId)}`} className={backLinkClass}>
         ← Volver a la ficha
       </Link>
 

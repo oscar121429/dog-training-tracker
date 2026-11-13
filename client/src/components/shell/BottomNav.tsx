@@ -91,7 +91,7 @@ const MoreSheet = ({
             type="button"
             aria-label="Cerrar"
             onClick={onClose}
-            className="rounded-lg p-2 text-ink-muted hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
+            className="grid size-11 place-items-center rounded-lg text-ink-muted hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
           >
             <Icon name="close" />
           </button>

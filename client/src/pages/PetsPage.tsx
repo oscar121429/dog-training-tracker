@@ -25,8 +25,10 @@ const PetCard = ({ pet, onDeleted }: { pet: Pet; onDeleted: () => void }) => {
       >
         <PetAvatar name={pet.name} photoUrl={pet.photoUrl} size="lg" />
         <span className="min-w-0">
-          <span className="block truncate text-lg font-semibold text-ink">{pet.name}</span>
-          <span className="block truncate text-sm text-ink-muted">
+          <span className="line-clamp-2 text-lg font-semibold break-words text-ink">
+            {pet.name}
+          </span>
+          <span className="line-clamp-2 text-sm break-words text-ink-muted">
             {details.length > 0 ? details.join(' · ') : 'Sin más datos'}
           </span>
         </span>
@@ -76,7 +78,7 @@ export const PetsPage = () => {
       {state.status === 'loading' && (
         <div className="space-y-4">
           <LoadingState label="Cargando tus mascotas…" />
-          <div className="grid gap-4 sm:grid-cols-2" aria-hidden="true">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" aria-hidden="true">
             <Skeleton className="h-36 rounded-2xl" />
             <Skeleton className="h-36 rounded-2xl" />
           </div>
@@ -107,7 +109,7 @@ export const PetsPage = () => {
       )}
 
       {state.status === 'ready' && state.data.length > 0 && (
-        <ul className="grid gap-4 sm:grid-cols-2" aria-label="Lista de mascotas">
+        <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2" aria-label="Lista de mascotas">
           {state.data.map((pet) => (
             <PetCard key={pet.id} pet={pet} onDeleted={reload} />
           ))}

@@ -134,7 +134,7 @@ describe('marco público', () => {
     expect(within(head).getByRole('link', { name: 'Crear cuenta' }).getAttribute('href')).toBe(
       '/register',
     );
-    // El símbolo provisional de la marca (espacio del logotipo definitivo).
+    // El logotipo de la marca.
     expect(head.querySelector('[data-brand-mark]')).not.toBeNull();
   });
 

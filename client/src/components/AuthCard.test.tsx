@@ -25,7 +25,7 @@ describe('AuthCard', () => {
     expect(screen.getByRole('link', { name: 'Pie' })).toBeTruthy();
   });
 
-  it('sin icono muestra el símbolo de la marca (espacio del logotipo); con icono, el de estado', () => {
+  it('sin icono muestra el logotipo de la marca; con icono, el de estado', () => {
     const { container, rerender } = render(<AuthCard title="A">x</AuthCard>);
     expect(container.querySelector('[data-brand-mark]')).not.toBeNull();
     expect(screen.queryByTestId('auth-icon')).toBeNull();
@@ -60,18 +60,26 @@ describe('AuthCard', () => {
   });
 });
 
-describe('BrandLogo / BrandMark (espacio del logotipo)', () => {
-  it('el símbolo es decorativo y tiene dos tamaños', () => {
+describe('BrandLogo / BrandMark (logotipo)', () => {
+  it('el símbolo es una imagen decorativa y tiene dos tamaños', () => {
     const { container, rerender } = render(<BrandMark />);
-    expect(container.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
-    expect(container.firstElementChild?.className).toContain('size-9');
+    const img = container.querySelector('img');
+    expect(img?.getAttribute('alt')).toBe('');
+    expect(img?.getAttribute('aria-hidden')).toBe('true');
+    expect(img?.getAttribute('src')).toBeTruthy();
+    expect(container.firstElementChild?.className).toContain('size-10');
     rerender(<BrandMark size="lg" />);
-    expect(container.firstElementChild?.className).toContain('size-14');
+    expect(container.firstElementChild?.className).toContain('size-20');
   });
 
-  it('sobre fondo oscuro invierte los colores', () => {
-    const { container } = render(<BrandMark onDark />);
-    expect(container.firstElementChild?.className).toContain('bg-brand-100');
+  it('nunca lleva pieza de fondo; sobre fondo oscuro usa la variante clara del logotipo', () => {
+    const { container, rerender } = render(<BrandMark />);
+    const lightBgSrc = container.querySelector('img')?.getAttribute('src');
+    expect(container.firstElementChild?.className).not.toContain('bg-');
+    rerender(<BrandMark onDark />);
+    expect(container.firstElementChild?.className).not.toContain('bg-');
+    expect(container.firstElementChild?.className).toContain('size-11');
+    expect(container.querySelector('img')?.getAttribute('src')).not.toBe(lightBgSrc);
   });
 
   it('BrandLogo muestra el símbolo y el nombre de la aplicación', () => {

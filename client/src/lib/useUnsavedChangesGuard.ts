@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useBeforeUnload, useBlocker, type BlockerFunction } from 'react-router-dom';
 import { useUnsavedChanges } from './unsavedChanges';
 
@@ -15,6 +15,17 @@ import { useUnsavedChanges } from './unsavedChanges';
 // abierto (se guarda o se descarta), el aviso se cierra solo y la navegación detenida se cancela: se
 // permanece en la página, nunca se navega sin que la persona lo haya decidido.
 //
+// Coherencia con el estado de la pantalla: `active` es el estado del render, pero quienes protegen la
+// salida (el registro del cierre de sesión, `useBlocker` y `beforeunload`) lo consultan MÁS TARDE, desde
+// eventos. Si se enteraran en un `useEffect`, habría un intervalo (entre el commit y la tarea que ejecuta
+// los efectos pasivos) en el que la pantalla ya se ve sin cambios (p. ej. «Plan guardado») pero la
+// protección sigue creyendo que los hay: un clic en ese intervalo preguntaría sin motivo y, al cancelarse
+// esa pregunta sola cuando por fin se ejecuta el efecto, el cierre de sesión o la navegación no harían
+// nada. Por eso `active` se publica en `activeRef` y se registra en un `useLayoutEffect`, que se ejecuta de
+// forma síncrona dentro del commit, antes de que el navegador pueda entregar cualquier evento. Y por eso
+// el bloqueo del router y el aviso del navegador leen `activeRef` al ejecutarse, en lugar de depender de
+// una función que el router solo actualiza en un efecto propio (`useBlocker` lo hace así).
+//
 // Requiere un router de datos (createBrowserRouter), por useBlocker.
 
 export const useUnsavedChangesGuard = (active: boolean) => {
@@ -23,34 +34,34 @@ export const useUnsavedChangesGuard = (active: boolean) => {
   const answer = useRef<((leave: boolean) => void) | null>(null);
   // Salida ya decidida (ver `release`): no se vuelve a bloquear.
   const released = useRef(false);
+  // Último `active` confirmado (commit). Se actualiza en `useLayoutEffect`, no durante el render (un render
+  // descartado no debe cambiarlo) ni en un efecto pasivo (llegaría tarde: ver el comentario de arriba).
+  const activeRef = useRef(active);
 
-  const shouldBlock = useCallback<BlockerFunction>(
-    ({ currentLocation, nextLocation }) => {
-      return (
-        active &&
-        !released.current &&
-        currentLocation.pathname + currentLocation.search !==
-          nextLocation.pathname + nextLocation.search
-      );
-    },
-    [active],
-  );
+  // Función estable: lee `activeRef` en el momento de decidir, así que no hay una copia antigua de `active`
+  // en el router mientras este actualiza (en un efecto) la función que tiene registrada.
+  const shouldBlock = useCallback<BlockerFunction>(({ currentLocation, nextLocation }) => {
+    return (
+      activeRef.current &&
+      !released.current &&
+      currentLocation.pathname + currentLocation.search !==
+        nextLocation.pathname + nextLocation.search
+    );
+  }, []);
   const blocker = useBlocker(shouldBlock);
 
   useBeforeUnload(
-    useCallback(
-      (event: BeforeUnloadEvent) => {
-        if (!active) return;
-        event.preventDefault();
-        event.returnValue = '';
-      },
-      [active],
-    ),
+    useCallback((event: BeforeUnloadEvent) => {
+      if (!activeRef.current) return;
+      event.preventDefault();
+      event.returnValue = '';
+    }, []),
   );
 
   // Cierre de sesión: se registra el estado y cómo preguntar. Al cambiar `active` o desmontar, una
   // pregunta pendiente se da por cancelada para que quien esperaba no se quede colgado.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    activeRef.current = active;
     register({
       dirty: active,
       ask: () => {

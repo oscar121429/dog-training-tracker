@@ -2,7 +2,14 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useRemote } from '../auth/useRemote';
 import { LogShiftBadge } from '../components/ShiftBadge';
 import { DeleteLog } from '../components/TrainingHistory';
-import { Alert, Card, buttonClass, linkClass, secondaryButtonClass } from '../components/ui';
+import {
+  Alert,
+  Card,
+  backLinkClass,
+  buttonClass,
+  linkClass,
+  secondaryButtonClass,
+} from '../components/ui';
 import { formatLevel, formatScore, formatTrainedOn, scoreDescription } from '../lib/trainingFormat';
 import { originFrom, originState } from '../lib/navigation';
 import { getTrainingLog } from '../services/trainingLogs';
@@ -18,7 +25,7 @@ export const TrainingLogDetailPage = () => {
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <Link to={backTo} className="text-sm font-medium text-slate-600 hover:text-slate-900">
+      <Link to={backTo} className={backLinkClass}>
         {from === undefined ? '← Historial' : '← Volver'}
       </Link>
 
@@ -111,7 +118,9 @@ export const TrainingLogDetailPage = () => {
             </dl>
           </Card>
 
-          <DeleteLog log={state.data} onDeleted={() => navigate(backTo, { replace: true })} />
+          <div className="-ml-3">
+            <DeleteLog log={state.data} onDeleted={() => navigate(backTo, { replace: true })} />
+          </div>
         </>
       )}
     </div>

@@ -149,9 +149,7 @@ garantiza el aislamiento de datos entre usuarios.
   - Página `/verify-email` del cliente (el token viaja en el fragmento de la URL).
 - [ ] **Configurar Resend para poder probar el envío real** (no hecho): cuenta y clave de API, dominio
       remitente verificado (SPF/DKIM), `EMAIL_FROM`, y, para mostrar el logotipo, una URL pública https en
-      `EMAIL_LOGO_URL`. Ver README. No se ha enviado ningún correo real. El logotipo real de Evolución
-      Canina aún no está en el proyecto: hay que preparar el recurso (URL pública https) antes de enviar
-      correos reales; mientras tanto la cabecera del correo usa el nombre como texto.
+      `EMAIL_LOGO_URL`. Ver README. No se ha enviado ningún correo real. El logotipo definitivo ya está en la aplicación (`client/src/assets/brand/`), pero falta publicarlo en una URL pública https para `EMAIL_LOGO_URL` antes de enviar correos reales; mientras tanto la cabecera del correo usa el nombre como texto.
 - [ ] Decidir si el registro pasa a responder siempre igual (sin revelar si un correo existe) y avisa por
       correo a las cuentas existentes (plantilla "ya tienes una cuenta"). Hoy responde 409.
 - [ ] Interfaz mínima (registro, login y página protegida): solo existe la página `/verify-email`; su
@@ -216,9 +214,7 @@ administrativos y bloqueo de cuenta.
 - [ ] Fecha de nacimiento aproximada o desconocida: **[PENDIENTE]**.
 - [x] Fotografía de la mascota (JPEG, PNG o WebP, ≤ 512 KB): recorte cuadrado y procesamiento en el
       navegador, almacenamiento en PostgreSQL (`pet_photos`) y `GET`/`PUT`/`DELETE`
-      `/api/pets/:petId/photo`. Probada con tests unitarios y con integración en `dogapp_test`. **Pendiente
-      de aplicar la migración en `dogapp_dev`** y de probarla con un teléfono físico y visualmente contra
-      `dogapp_dev` (las capturas usaron datos simulados).
+      `/api/pets/:petId/photo`. Probada con tests unitarios y con integración en `dogapp_test`. Migración **aplicada también en `dogapp_dev`** (13 de noviembre de 2026; 9 migraciones). **Pendiente** probarla con un teléfono físico y visualmente contra `dogapp_dev` con una fotografía real (las capturas usaron datos simulados).
 - [ ] Página de perfil de la persona usuaria.
 
 **Criterios de aceptación**
@@ -464,8 +460,8 @@ Hecho:
       ha ejecutado una pasada completa de `npm run test:int`**, por lo que los 440 no son el resultado de una
       única ejecución. Tras ellas, `dogapp_test` quedó con la marca intacta, las 8 migraciones aplicadas y
       en orden, las tablas de aplicación vacías y sin restricciones temporales, tablas auxiliares ni
-      conexiones abiertas; `dogapp_dev` no se modificó. Los 408 tests de la validación del 3 de noviembre ya
-      no son una referencia actual. Son cifras puntuales de esas ejecuciones, no una garantía actual.
+      conexiones abiertas; `dogapp_dev` no se modificó. Los 408 tests de la validación del 3 de noviembre ya no son una referencia actual. Son cifras puntuales de esas ejecuciones, no una garantía actual.
+- [x] **Validación unitaria del 13 de noviembre de 2026:** 2841 tests en 131 archivos, correctos en 20 de 20 ejecuciones de la suite completa (10 con la CPU saturada a propósito), con `typecheck`, `lint`, `format:check` y `build` sin errores. No se repitió la integración (los cambios solo tocan el cliente).
 
 Bloques de la interfaz «Entrenar» (E1–E8 son los bloques de trabajo de esta interfaz, no fases del
 roadmap):
@@ -493,10 +489,7 @@ manual, no automatizada, y no sustituye a los tests. **No consta verificación c
 
 Incidencias de la verificación manual:
 
-- [ ] **H1 (cosmética):** en vista móvil (~375 px) la fecha de la barra superior se trunca («Miércoles, 4 de
-      noviembr…»), porque `formatToday` (`AppShell.tsx`) usa día de la semana y mes largos y el párrafo lleva
-      `truncate`. Opciones sin decidir: abreviar mes y día solo en móvil, quitar el año en pantallas pequeñas o
-      permitir dos líneas. `formatToday` está exportada y la usan tests.
+- [x] **H1 (cosmética, resuelta):** en móvil la barra superior muestra la fecha abreviada con `formatTodayShort` («vie, 13 nov»), que cabe a 320 px, y `formatToday` (larga) solo desde `sm`. Comprobado visualmente el 13 de noviembre de 2026.
 
 Pendiente (mejoras y decisiones, no implementado):
 
@@ -581,6 +574,25 @@ política de backups y retención, herramienta de observabilidad.
 seguridad sin hallazgos críticos abiertos.
 
 ---
+
+## Marca y experiencia móvil
+
+Trabajo transversal del 13 de noviembre de 2026 (detalle en `README.md`, «Marca e interfaz móvil», y en
+`docs/architecture.md`).
+
+- [x] **Logotipo definitivo** integrado por `BrandLogo.tsx`: PNG transparente para fondos claros, variante clara
+      para la barra lateral oscura, favicons y `apple-touch-icon`. Originales en `docs/brand/`.
+- [x] **Auditoría y correcciones de UI/UX móvil** (320, 375, 390, 430 y 768 px; Chrome real, API simulada): sin
+      desbordes horizontales en las 58 combinaciones de pantalla y ancho medidas en la zona autenticada, zonas
+      táctiles de 44 px, tarjeta del historial con la puntuación alineada, tabla de estadísticas sin columnas
+      cortadas, rejillas con `grid-cols-1` y acciones de la ficha ordenadas.
+- [x] **Protección de cambios sin guardar corregida** (`useUnsavedChangesGuard`): causa, solución y pruebas
+      específicas descritas en `docs/architecture.md`.
+- [ ] Verificación en un **teléfono físico**, con **lectores de pantalla** y con zoom: no realizada.
+- [ ] Etiquetas de la barra inferior de 11 px y enlaces dentro de texto corrido por debajo de 44 px: aceptado de
+      momento, sin decisión final.
+- [ ] Favicon a 16 px poco legible; una variante simplificada requiere un diseño nuevo.
+- [ ] **Recuperación de contraseña:** no existe (fuera de alcance de la Fase 1); por eso no hay pantalla que auditar.
 
 ## Decisiones transversales pendientes
 
