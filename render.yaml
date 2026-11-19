@@ -1,0 +1,83 @@
+# Blueprint de Render de Evolución Canina (Fase 6, B3).
+#
+# Define UN servicio web (Express + web React, mismo origen) y UNA base de datos PostgreSQL, ambos en
+# Frankfurt. NO contiene ningún secreto: los valores sensibles se escriben a mano en Render (`sync: false`)
+# o los genera Render. Este archivo no crea nada por sí solo: hace falta crear el Blueprint en Render.
+#
+# Decisiones reflejadas aquí:
+#  - Un solo servicio y una sola instancia (los límites de peticiones viven en memoria, por proceso).
+#  - Sin despliegues automáticos ni previsualizaciones: cada despliegue es manual.
+#  - Sin `preDeployCommand`: las migraciones de producción son MANUALES (`npm run migrate:prod`).
+#  - La base de datos no admite conexiones externas; el servicio usa la URL de la red privada.
+#  - La versión de Node sale de `.node-version`; `PORT` lo inyecta Render.
+
+# Sin previsualizaciones de pull requests.
+previews:
+  generation: 'off'
+
+databases:
+  - name: dogapp-db
+    # El nombre de la base debe terminar en «_prod»: el script de migraciones de producción lo exige.
+    databaseName: dogapp_prod
+    user: dogapp
+    # La misma región que el servicio: la URL interna solo funciona dentro de la misma región.
+    region: frankfurt
+    # Plan más pequeño de pago (el valor por defecto de Render si se omite).
+    plan: 0.1c-256mb
+    postgresMajorVersion: '18'
+    # Disco de 5 GB (1 GB o múltiplos de 5; solo puede aumentarse). Con el autoescalado, al llenarse al 90 %
+    # Render lo amplía un 50 % (redondeado a múltiplos de 5 GB, de forma permanente). Sin él, un disco lleno
+    # SUSPENDE la base de datos.
+    diskSizeGB: 5
+    storageAutoscalingEnabled: true
+    # Lista vacía: ninguna conexión externa (Render la abre a todo si se omite). Solo la red privada.
+    ipAllowList: []
+
+services:
+  - type: web
+    # El nombre es global en onrender.com y fija la URL del servicio: https://<name>.onrender.com
+    # Si Render indica que ya está en uso, hay que cambiarlo (y APP_ORIGIN debe coincidir con la URL final).
+    name: evolucion-canina-k7q2
+    runtime: node
+    region: frankfurt
+    plan: 1c-2g
+    numInstances: 1
+    autoDeployTrigger: 'off'
+    # `--include=dev`: el build necesita TypeScript y Vite (devDependencies); con NODE_ENV=production,
+    # `npm ci` las omitiría. Compila shared, server y client (el servidor sirve client/dist).
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    # Comprobación de VIDA: no consulta la base de datos, para que una caída de PostgreSQL no provoque
+    # reinicios del servicio. El estado real (con la base de datos) es /api/health.
+    healthCheckPath: /api/health/live
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # URL INTERNA de la base de datos de arriba (red privada).
+      - key: DATABASE_URL
+        fromDatabase:
+          name: dogapp-db
+          property: connectionString
+      # Clave (>= 32 caracteres) con la que se identifican los correos en los logs de seguridad.
+      - key: LOG_HASH_KEY
+        generateValue: true
+
+      # ---- Variables a introducir A MANO en Render al crear el Blueprint (nunca en este archivo) ----
+      # Origen exacto de la web: https://<name>.onrender.com (https, sin barra final ni ruta). Debe coincidir
+      # con la URL real del servicio; si no, las peticiones que cambian estado se rechazan (403).
+      - key: APP_ORIGIN
+        sync: false
+      # Saltos de proxy de confianza para obtener la IP real del cliente. Valor inicial: false. El número
+      # correcto no consta en la documentación de Render: se mide tras el primer despliegue. Nunca «true».
+      - key: TRUST_PROXY
+        sync: false
+      # Obligatorias en producción (el servidor no arranca sin ellas), siempre juntas.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+
+      # No se declaran a propósito:
+      #  - EMAIL_LOGO_URL: opcional; una variable vacía no es válida. Se añade a mano cuando exista la URL.
+      #  - PORT: lo inyecta Render (10000 por defecto).
+      #  - DEV_MAILBOX y TEST_DATABASE_URL: no deben existir nunca en producción.
