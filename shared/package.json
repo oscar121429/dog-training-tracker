@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./jitless": {
+      "types": "./dist/jitless.d.ts",
+      "default": "./dist/jitless.js"
     }
   },
   "scripts": {

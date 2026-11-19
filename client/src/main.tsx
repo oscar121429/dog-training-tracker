@@ -1,3 +1,6 @@
+// DEBE ser el primer import: configura Zod antes de que ningún módulo construya esquemas (ver
+// shared/src/jitless.ts). Evita la violación `script-src eval` de la CSP. No reordenar.
+import '@dog-training/shared/jitless';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
@@ -14,3 +17,4 @@ createRoot(document.getElementById('root')!).render(
     <RouterProvider router={router} />
   </StrictMode>,
 );
+
