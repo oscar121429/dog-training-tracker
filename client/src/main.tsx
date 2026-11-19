@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { App } from './App';
 import './index.css';
+import { registerServiceWorker } from './lib/serviceWorker';
 
 // Router de datos (necesario para `useBlocker`). Se crea una sola vez, a nivel de módulo: fuera de React
 // y de StrictMode, para que no se recree al montar. Las rutas siguen definidas en App.tsx (rutas
@@ -18,3 +19,12 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
+// PWA: el service worker (public/sw.js, sin caché y sin interceptar nada) solo se registra en el build de
+// producción, y tras la carga de la página para no competir con ella.
+if (import.meta.env.PROD) {
+  const register = () => {
+    void registerServiceWorker({ enabled: true, container: navigator.serviceWorker });
+  };
+  if (document.readyState === 'complete') register();
+  else window.addEventListener('load', register, { once: true });
+}

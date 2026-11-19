@@ -22,3 +22,19 @@ A partir de `logo-transparent-original.png`, sin redibujar ni cambiar el diseño
 
 Los derivados se hicieron con un script puntual (Python y Pillow) que no forma parte del repositorio. A 16 px el
 favicon es poco legible; una variante simplificada requeriría un diseño nuevo.
+
+## Iconos de la PWA (`client/public/icons/`)
+
+Mismo procedimiento y misma fuente (`logo-transparent-original.png`, recortada al rectángulo del contenido según el
+canal alfa, sin redibujar), con un script puntual de PowerShell y `System.Drawing` que tampoco forma parte del
+repositorio. PNG de 8 bits, RGB y opacos (sin canal alfa):
+
+| Archivo                                          | Tamaño      | Uso        | Diseño                                                                                                                    |
+| ------------------------------------------------ | ----------- | ---------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `icon-192.png`, `icon-512.png`                   | 192, 512 px | `any`      | Trazo negro sobre blanco (como el favicon y el `apple-touch-icon`); el contenido ocupa el 84 % del lado (margen del 8 %). |
+| `icon-maskable-192.png`, `icon-maskable-512.png` | 192, 512 px | `maskable` | Fondo `brand-900` (`#0f3d2e`) y trazo `brand-100` (`#d9eee3`, como la barra lateral).                                     |
+
+En los maskable el punto más lejano del dibujo queda al **38 % del lado desde el centro**, dentro de la zona segura de
+los iconos adaptables (círculo de radio del 40 %), de modo que ninguna máscara circular, redondeada o de «gota» lo recorta.
+El manifest (`client/public/manifest.webmanifest`) usa `theme_color` `#0f3d2e` (`brand-900`) y `background_color` blanco, el
+fondo de los iconos `any`, que es el que se ve en la pantalla de inicio al abrir la aplicación instalada.

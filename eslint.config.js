@@ -28,5 +28,10 @@ export default tseslint.config(
     files: ['**/*.config.{js,ts}'],
     languageOptions: { globals: globals.node },
   },
+  {
+    // Service worker de la PWA: script clásico (no módulo) que se ejecuta en el ámbito de un service worker.
+    files: ['client/public/sw.js'],
+    languageOptions: { sourceType: 'script', globals: globals.serviceworker },
+  },
   prettier,
 );
