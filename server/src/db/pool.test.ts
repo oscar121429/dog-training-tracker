@@ -1,6 +1,6 @@
 import pg from 'pg';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createPool } from './pool.js';
+import { DEFAULT_POOL_MAX, createPool } from './pool.js';
 
 // Un pool de pg no abre ninguna conexión hasta que se hace la primera consulta: estas pruebas solo miran la
 // configuración y nunca conectan con una base de datos.
@@ -62,5 +62,27 @@ describe('createPool', () => {
 
     expect(pool.totalCount).toBe(0);
     expect(pool.idleCount).toBe(0);
+  });
+});
+
+describe('createPool: tamaño del pool configurable', () => {
+  it('sin opciones mantiene las 10 conexiones por defecto', () => {
+    expect(DEFAULT_POOL_MAX).toBe(10);
+    expect(makePool().options.max).toBe(10);
+  });
+
+  it('admite un máximo distinto (p. ej. 5 en Vercel)', () => {
+    const pool = createPool(NEON_STYLE_URL, { max: 5 });
+    pools.push(pool);
+
+    expect(pool.options.max).toBe(5);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN])('rechaza un máximo no válido (%s)', (max) => {
+    expect(() => createPool(NEON_STYLE_URL, { max })).toThrow(/entero positivo/);
+  });
+
+  it('activa keepAlive para detectar antes las conexiones cortadas', () => {
+    expect(makePool().options.keepAlive).toBe(true);
   });
 });

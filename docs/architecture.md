@@ -1172,6 +1172,52 @@ orientación EXIF subida directamente a la API se vería sin girar; el cliente y
   y de la ficha (`PetDetailPage`) cambian a fila con `lg:` por ese motivo.
 - **Aviso de cambios sin guardar:** ver «Coherencia con el estado de la pantalla», más arriba.
 
+## Despliegue en Vercel (fase A, bloque 1)
+
+Adaptación de la aplicación para Vercel Hobby + Neon, **sin duplicar la lógica**: Express y todos los servicios son los mismos.
+Estado: **implementado y probado solo con pruebas unitarias; no desplegado ni probado en Vercel** (ver «Pendiente de probar en staging»).
+
+- **Composición compartida** (`server/src/compose.ts`, `composeApp`): de la configuración validada y un pool, construye
+  servicios, repositorios, correo y almacén de límites en PostgreSQL, y llama a `createApp`. La usan:
+  - `server/src/server.ts` (local y Render): `listen`, temporizador de limpieza (`startSessionPurge`) y apagado ordenado.
+    Su comportamiento no cambia; solo delega la composición.
+  - `server/src/vercel.ts` (Vercel): no abre puerto, no lee `.env`, no arranca temporizadores y no sirve la web.
+- **Punto de entrada**: `api/index.mjs` reexporta el `handler` de `server/dist/vercel.js` (código compilado por el mismo
+  `tsc` que usa Render). El build (`npm run build`) debe generar `server/dist/vercel.js` antes de empaquetar la función.
+- **Inicialización perezosa y memoizada** (`createLazyHandler`): la aplicación se construye en la primera petición; las
+  simultáneas comparten esa misma construcción. Si falla (p. ej. falta una variable), la petición recibe un 500 genérico
+  (el detalle, que nombra variables pero nunca valores, solo va al log) y el fallo **no se memoiza**: la siguiente petición
+  lo reintenta. Si la composición falla, se cierra el pool.
+- **Estado entre invocaciones**: solo se comparte lo creado una vez al arrancar la instancia (la aplicación de Express, que
+  no guarda estado por petición —`res.locals` es por petición—, el pool y el limitador de la limpieza, por instancia a
+  propósito). No se guarda nada de ninguna petición en el módulo.
+- **Segundo plano**: `createWaitUntilBackgroundTasks` (`waitUntil` de `@vercel/functions`) para el reenvío de verificación y
+  la limpieza. **Limpieza**: `createOpportunisticPurge` se dispara tras un inicio de sesión correcto
+  (`onLoginSucceeded`) y ejecuta `createPurgeExpiredState` (sesiones y contadores de límites caducados), como mucho una vez
+  por hora y por instancia. Sin `setInterval`.
+- **Pool**: `DATABASE_POOL_MAX` (opcional, entero de 1 a 20). Por defecto, 10 en el servidor de larga duración y **5 en
+  Vercel** (cada instancia tiene su propio pool). `keepAlive` activado. En ejecución se usa el endpoint `-pooler` de Neon.
+- **Migraciones**: `migrate:prod` rechaza una `DATABASE_URL` con host `-pooler` (el bloqueo de sesión de las migraciones no
+  funciona a través del pooler): hay que usar el host directo. El mensaje no incluye el host.
+- **`vercel.json`**: región `fra1`; build `npm run build` y salida `client/dist`; función `api/index.mjs`
+  (`maxDuration` 30 s, `includeFiles: server/dist/**`); rewrites `/api/(.*)` → función y fallback SPA → `/index.html`
+  (excluye `/api/`, `/assets/` y cualquier ruta con un punto, para que un chunk antiguo dé 404 y no HTML); y, para lo que
+  sirve el CDN, la **misma** CSP y cabeceras de seguridad que helmet (las respuestas de la API las sigue poniendo la
+  función) y la política de caché de `clientApp.ts` (`/assets` inmutable; `index.html`, `sw.js`, `manifest.webmanifest` y las
+  rutas de la SPA con `no-cache`; iconos 1 día). `vercelConfig.test.ts` falla si `vercel.json` diverge de helmet,
+  de `cacheControlFor` o del fallback SPA de Express.
+- **Diferencias conocidas con Express**: (1) las rutas con un punto en un segmento intermedio (p. ej. `/a.b/c`) las
+  resuelve Express con el fallback SPA y `vercel.json` no (ninguna ruta de la aplicación las tiene); (2) Express enruta
+  `/API/...` sin distinguir mayúsculas y Vercel sí (esa ruta cae en la SPA: inocuo).
+- **Variables de entorno en Vercel** (nombres, sin valores): `DATABASE_URL` (pooler), `APP_ORIGIN` (exacto, https),
+  `LOG_HASH_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`, `TRUST_PROXY`, `REGISTRATION_OPEN` (`false`), `DATABASE_POOL_MAX`
+  (opcional) y `EMAIL_LOGO_URL` (opcional). No se definen `PORT`, `DEV_MAILBOX` ni `TEST_DATABASE_URL`.
+- **Pendiente de probar en staging**: que el cuerpo de las peticiones (JSON y la foto binaria de hasta 512 KB) llega
+  intacto a Express; que el binario nativo de Argon2 y `server/dist` se empaquetan; el valor correcto de `TRUST_PROXY`
+  (previsto `1`, comprobándolo con la IP del log de seguridad); que Vercel interpreta cada `source` de `vercel.json` como
+  las pruebas (que son una aproximación de su sintaxis); que `/api/...` conserva la URL original tras el rewrite; el
+  arranque en frío con Neon dormido; y el uso real de `waitUntil`.
+
 ## Pendiente para fases posteriores
 
 CI, autenticación y sesiones (con sus pruebas), modelo de datos definitivo. Ver `docs/roadmap.md`.

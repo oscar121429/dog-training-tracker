@@ -6,6 +6,7 @@ import {
   UnsafeProductionDatabaseError,
   assertConnectedToProductionDatabase,
   assertSafeProductionDatabaseUrl,
+  isPoolerHost,
   isProductionDatabaseName,
   type QueryableClient,
 } from './productionDatabase.js';
@@ -432,5 +433,41 @@ describe('la guarda interpreta la URL igual que pg (sin conectar)', () => {
 describe('marca de bases desechables', () => {
   it('coincide con la de las pruebas de integración (src/testing no se compila a dist)', () => {
     expect(DISPOSABLE_TEST_DB_MARKER).toBe(TEST_DATABASE_MARKER);
+  });
+});
+
+describe('assertSafeProductionDatabaseUrl: endpoint «-pooler» de Neon', () => {
+  const NEON_DIRECT = `postgresql://${USER}:${SECRET}@ep-cool-123456.eu-central-1.aws.neon.tech/dogapp_prod?sslmode=verify-full`;
+  const NEON_POOLER = `postgresql://${USER}:${SECRET}@ep-cool-123456-pooler.eu-central-1.aws.neon.tech/dogapp_prod?sslmode=verify-full`;
+
+  it('acepta el host directo de Neon', () => {
+    expect(assertSafeProductionDatabaseUrl(NEON_DIRECT).database).toBe('dogapp_prod');
+  });
+
+  it.each([
+    ['host del pooler', NEON_POOLER],
+    ['en mayúsculas', NEON_POOLER.replace('-pooler', '-POOLER')],
+    ['con puerto', NEON_POOLER.replace('/dogapp_prod', ':5432/dogapp_prod')],
+    ['con punto final en el host', NEON_POOLER.replace('.tech/', '.tech./')],
+    ['con % en el host (lo que decodifica pg)', NEON_POOLER.replace('-pooler', '%2Dpooler')],
+  ])('rechaza el endpoint del pooler: %s', (_label, url) => {
+    const error = reject(url);
+    expect(error.message).toMatch(/-pooler/);
+    expect(error.message).toMatch(/DIRECTO/);
+  });
+
+  it('el mensaje no incluye el host, el usuario ni la contraseña', () => {
+    const { message } = reject(NEON_POOLER);
+    expect(message).not.toContain('ep-cool');
+    expect(message).not.toContain('neon.tech');
+    expect(message).not.toContain(SECRET);
+  });
+
+  it('no confunde hosts que solo contienen «pooler» en otro lugar', () => {
+    expect(isPoolerHost('ep-cool-123456.eu-central-1.aws.neon.tech')).toBe(false);
+    expect(isPoolerHost('pooler.example.com')).toBe(false);
+    expect(isPoolerHost('mi-pooler-db.example.com')).toBe(false);
+    expect(isPoolerHost('ep-cool-123456-pooler.eu-central-1.aws.neon.tech')).toBe(true);
+    expect(isPoolerHost('db-pooler')).toBe(true);
   });
 });

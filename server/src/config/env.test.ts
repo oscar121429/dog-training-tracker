@@ -361,3 +361,20 @@ describe('loadEnv: DEV_MAILBOX (buzón de correo de desarrollo)', () => {
     }
   });
 });
+
+describe('loadEnv: DATABASE_POOL_MAX', () => {
+  it('sin la variable es undefined (cada entorno aplica su valor por defecto)', () => {
+    expect(loadEnv({ ...base }).DATABASE_POOL_MAX).toBeUndefined();
+  });
+
+  it.each([1, 5, 10, 20])('acepta %i y lo devuelve como número', (value) => {
+    expect(loadEnv({ ...base, DATABASE_POOL_MAX: String(value) }).DATABASE_POOL_MAX).toBe(value);
+  });
+
+  it.each(['0', '21', '100', '-1', '5.5', '05', ' 5', '5 ', '', 'cinco', '1e1'])(
+    'rechaza %j (entero entre 1 y 20)',
+    (value) => {
+      expect(() => loadEnv({ ...base, DATABASE_POOL_MAX: value })).toThrow(/DATABASE_POOL_MAX/);
+    },
+  );
+});

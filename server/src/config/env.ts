@@ -71,6 +71,9 @@ const envSchema = z
       }),
     APP_ORIGIN: z.string().min(1).optional(),
     TRUST_PROXY: z.string().optional(),
+    // Conexiones máximas del pool de PostgreSQL (1 a 20). Sin ella: 10 en el servidor de larga duración y 5
+    // en Vercel (cada instancia serverless tiene su propio pool).
+    DATABASE_POOL_MAX: z.string().optional(),
     // Registro de cuentas nuevas: cerrado salvo que valga exactamente "true".
     REGISTRATION_OPEN: z.enum(['true', 'false']).optional(),
     LOG_HASH_KEY: z.string().optional(),
@@ -92,6 +95,13 @@ const envSchema = z
         path: ['TRUST_PROXY'],
         message:
           'debe ser "false" o el número de saltos de proxy de confianza (1 a 10); no se admite "true"',
+      });
+    }
+    if (env.DATABASE_POOL_MAX !== undefined && !/^([1-9]|1[0-9]|20)$/.test(env.DATABASE_POOL_MAX)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['DATABASE_POOL_MAX'],
+        message: 'debe ser un entero entre 1 y 20',
       });
     }
     // Correo (Resend): ambas variables juntas; obligatorias en producción. Los mensajes nunca
@@ -206,6 +216,9 @@ const envSchema = z
     ...env,
     APP_ORIGIN: env.APP_ORIGIN ?? DEFAULT_DEV_APP_ORIGIN,
     DEV_MAILBOX: env.DEV_MAILBOX === 'true',
+    // Sin valor (undefined) cada entorno usa su valor por defecto.
+    DATABASE_POOL_MAX:
+      env.DATABASE_POOL_MAX === undefined ? undefined : Number(env.DATABASE_POOL_MAX),
     // Cerrado por defecto (variable ausente o "false").
     REGISTRATION_OPEN: env.REGISTRATION_OPEN === 'true',
     // false (por defecto) o el número de saltos que Express debe considerar de confianza.

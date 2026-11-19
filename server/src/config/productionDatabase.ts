@@ -127,6 +127,10 @@ const parseTarget = (url: string, variable: string): DatabaseTarget => {
 const sameTarget = (a: DatabaseTarget, b: DatabaseTarget): boolean =>
   a.host === b.host && a.port === b.port && a.database === b.database;
 
+// Neon nombra el endpoint del pooler añadiendo «-pooler» a la primera etiqueta del host
+// (ep-nombre-123456-pooler.region.aws.neon.tech). Recibe el host EFECTIVO (ver effectiveHost).
+export const isPoolerHost = (host: string): boolean => /^[^.]*-pooler(\.|$)/.test(host);
+
 export const isProductionDatabaseName = (name: string): boolean =>
   PRODUCTION_DATABASE_NAME.test(name) &&
   !name.split('_').some((segment) => FORBIDDEN_NAME_SEGMENTS.has(segment));
@@ -145,6 +149,15 @@ export const assertSafeProductionDatabaseUrl = (
   if (isLocalHost(target.host)) {
     throw new UnsafeProductionDatabaseError(
       'DATABASE_URL apunta a la máquina local (localhost, loopback o sin host): no es producción',
+    );
+  }
+  // El endpoint «-pooler» de Neon (PgBouncer en modo transacción) no sirve para migrar: el bloqueo de sesión
+  // de node-pg-migrate y otras operaciones de sesión no funcionan a través de él. Las migraciones usan el
+  // host DIRECTO; la aplicación en ejecución, el pooler. El mensaje no incluye el host.
+  if (isPoolerHost(target.host)) {
+    throw new UnsafeProductionDatabaseError(
+      'DATABASE_URL usa un endpoint «-pooler» (pooler de conexiones): las migraciones deben ' +
+        'ejecutarse contra el host DIRECTO de la base de datos, sin «-pooler»',
     );
   }
   if (!isProductionDatabaseName(target.database)) {
