@@ -27,7 +27,8 @@
     "migrate:down": "npm run migrate:down -w server",
     "migrate:create": "npm run migrate:create -w server --",
     "migrate:up:test": "npm run migrate:up:test -w server",
-    "migrate:down:test": "npm run migrate:down:test -w server"
+    "migrate:down:test": "npm run migrate:down:test -w server",
+    "migrate:prod": "npm run migrate:prod -w server --"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -15,7 +15,8 @@
     "migrate:down": "node-pg-migrate down --envPath ../.env -m migrations",
     "migrate:create": "node-pg-migrate create --envPath ../.env -m migrations --migration-file-language sql",
     "migrate:up:test": "tsx src/testing/migrateTest.ts up",
-    "migrate:down:test": "tsx src/testing/migrateTest.ts down"
+    "migrate:down:test": "tsx src/testing/migrateTest.ts down",
+    "migrate:prod": "node dist/scripts/migrateProduction.js"
   },
   "dependencies": {
     "@dog-training/shared": "^0.0.0",
