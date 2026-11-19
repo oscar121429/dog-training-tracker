@@ -4,7 +4,9 @@ export const createPool = (connectionString: string): pg.Pool => {
   const pool = new pg.Pool({
     connectionString,
     max: 10,
-    connectionTimeoutMillis: 3000,
+    // 10 s: con una base de datos que escala a cero (Neon Free se suspende a los 5 min sin consultas), la
+    // primera conexión tras la inactividad incluye reanudar el cómputo, además de la red y el TLS.
+    connectionTimeoutMillis: 10000,
     idleTimeoutMillis: 30000,
   });
 
