@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { EmailMessage, Mailer, SendEmailResult } from '../email/mailer.js';
 import { createSecurityLogger } from '../logging/securityLog.js';
 import type { AuthRepositories } from './authService.js';
+import type { BackgroundTasks } from './backgroundTasks.js';
 import type { UserRepository } from './userRepository.js';
 import type { VerificationTokenRepository } from './verificationTokenRepository.js';
 import { createVerificationService } from './verificationService.js';
 import { generateVerificationToken, hashVerificationToken } from './verificationTokens.js';
+import { createWaitUntilBackgroundTasks } from './waitUntilTasks.js';
 
 const APP_ORIGIN = 'https://app.example.com';
 const USER_ID = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
@@ -15,7 +17,12 @@ const EXPIRES_AT = new Date('2030-07-15T12:00:00.000Z');
 type Mocked<T> = { [K in keyof T]: ReturnType<typeof vi.fn> & T[K] };
 
 const setup = (
-  options: { mailerResult?: SendEmailResult; generated?: string; appOrigin?: string } = {},
+  options: {
+    mailerResult?: SendEmailResult;
+    generated?: string;
+    appOrigin?: string;
+    background?: BackgroundTasks;
+  } = {},
 ) => {
   const lines: string[] = [];
   const logger = createSecurityLogger({ info: (l) => lines.push(l), warn: (l) => lines.push(l) });
@@ -70,6 +77,7 @@ const setup = (
     appOrigin: options.appOrigin ?? APP_ORIGIN,
     logger,
     ...(options.generated ? { generateToken: () => options.generated as string } : {}),
+    ...(options.background ? { background: options.background } : {}),
   });
   return { service, users, tokens, mailer, sent, lines, events };
 };
@@ -238,6 +246,33 @@ describe('verify', () => {
 
 describe('requestResend', () => {
   const unverified = { id: USER_ID, email: EMAIL, emailVerified: false };
+
+  it('con tareas de waitUntil: responde de inmediato y entrega a la plataforma el trabajo del reenvío', async () => {
+    const waitUntil = vi.fn<(promise: Promise<unknown>) => void>();
+    const background = createWaitUntilBackgroundTasks(() => {}, waitUntil);
+    const { service, users, mailer } = setup({ background });
+    users.findByEmail.mockResolvedValue(unverified);
+
+    service.requestResend(EMAIL);
+
+    // Inmediato (no revela por tiempo si la cuenta existe) y la plataforma recibe la promesa a esperar.
+    expect(users.findByEmail).not.toHaveBeenCalled();
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    await waitUntil.mock.calls[0]?.[0];
+    expect(users.findByEmail).toHaveBeenCalledWith(EMAIL);
+    expect(mailer.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('con tareas de waitUntil: un fallo del reenvío no rechaza la promesa de la plataforma', async () => {
+    const waitUntil = vi.fn<(promise: Promise<unknown>) => void>();
+    const background = createWaitUntilBackgroundTasks(() => {}, waitUntil);
+    const { service, users } = setup({ background });
+    users.findByEmail.mockRejectedValue(new Error('base de datos caída'));
+
+    service.requestResend(EMAIL);
+
+    await expect(waitUntil.mock.calls[0]?.[0]).resolves.toBeUndefined();
+  });
 
   it('es inmediato: no hace ninguna consulta ni envío antes de devolver el control', async () => {
     const { service, users, mailer } = setup();

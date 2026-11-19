@@ -41,6 +41,7 @@ const setup = (
     appOrigin?: string;
     trustProxy?: false | number;
     rateLimits?: RateLimitSettings;
+    onLoginSucceeded?: () => void;
   } = {},
 ) => {
   const lines: string[] = [];
@@ -66,6 +67,7 @@ const setup = (
       httpConfig,
       securityLogger,
       rateLimits: options.rateLimits ?? unlimitedRateLimits,
+      ...(options.onLoginSucceeded ? { onLoginSucceeded: options.onLoginSucceeded } : {}),
     }),
   );
   return { app, authService, lines, origin: httpConfig.appOrigin };
@@ -163,6 +165,57 @@ describe('POST /api/auth/login: éxito', () => {
     });
     expect(lines[0]).not.toContain('ana@example.com');
     expect(lines[0]).not.toContain(PASSWORD);
+  });
+});
+
+describe('POST /api/auth/login: mantenimiento posterior (onLoginSucceeded)', () => {
+  it('se invoca una vez tras un login correcto, y la respuesta no cambia', async () => {
+    const onLoginSucceeded = vi.fn();
+    const { app, authService } = setup({ onLoginSucceeded });
+    const { result, session } = loginOk();
+    authService.login.mockResolvedValue(result);
+
+    const response = await post(app, LOGIN, credentials);
+
+    expect(response.status).toBe(200);
+    expect(response.body.csrfToken).toBe(session.csrfToken);
+    expect(onLoginSucceeded).toHaveBeenCalledTimes(1);
+    expect(onLoginSucceeded).toHaveBeenCalledWith();
+  });
+
+  it('NO se invoca con credenciales inválidas, cuenta sin verificar ni cuerpo inválido', async () => {
+    const onLoginSucceeded = vi.fn();
+    const { app, authService } = setup({ onLoginSucceeded });
+
+    authService.login.mockResolvedValueOnce({ ok: false, error: 'INVALID_CREDENTIALS' });
+    expect((await post(app, LOGIN, credentials)).status).toBe(401);
+    authService.login.mockResolvedValueOnce({ ok: false, error: 'EMAIL_NOT_VERIFIED' });
+    expect((await post(app, LOGIN, credentials)).status).toBe(403);
+    expect((await post(app, LOGIN, { email: 'x' })).status).toBe(400);
+
+    expect(onLoginSucceeded).not.toHaveBeenCalled();
+  });
+
+  it('si el mantenimiento lanza, el login sigue siendo correcto (con su cookie)', async () => {
+    const { app, authService } = setup({
+      onLoginSucceeded: () => {
+        throw new Error('fallo del mantenimiento');
+      },
+    });
+    authService.login.mockResolvedValue(loginOk().result);
+
+    const response = await post(app, LOGIN, credentials);
+
+    expect(response.status).toBe(200);
+    expect(getSetCookies(response.headers)).toHaveLength(1);
+    expect(JSON.stringify(response.body)).not.toContain('fallo del mantenimiento');
+  });
+
+  it('sin el gancho configurado, el login funciona igual', async () => {
+    const { app, authService } = setup();
+    authService.login.mockResolvedValue(loginOk().result);
+
+    expect((await post(app, LOGIN, credentials)).status).toBe(200);
   });
 });
 

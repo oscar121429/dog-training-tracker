@@ -32,6 +32,10 @@ export interface AuthRouterDependencies {
   loginEmailIpLimiter: RequestHandler;
   // Límite de reenvíos de verificación por correo + IP (cuenta todas las peticiones).
   resendEmailIpLimiter: RequestHandler;
+  // Se invoca tras un inicio de sesión correcto (p. ej. para la limpieza oportunista de sesiones en
+  // entornos serverless). No se espera, no recibe datos y nunca afecta a la respuesta: si lanzara, se
+  // ignora.
+  onLoginSucceeded?: () => void;
 }
 
 const emailTakenError: ApiErrorResponse = {
@@ -74,6 +78,7 @@ export const createAuthRouter = ({
   emailLogId,
   loginEmailIpLimiter,
   resendEmailIpLimiter,
+  onLoginSucceeded,
 }: AuthRouterDependencies): Router => {
   const router = Router();
   const requireJson = createRequireJson(logger);
@@ -197,6 +202,11 @@ export const createAuthRouter = ({
         status: 200,
         userId: result.user.id,
       });
+      try {
+        onLoginSucceeded?.();
+      } catch {
+        // El mantenimiento posterior al login nunca debe convertir un login correcto en un error.
+      }
       res.status(200).json(response);
     }),
   );

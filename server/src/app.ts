@@ -51,6 +51,9 @@ export interface AppDependencies {
   // Carpeta del build del cliente (client/dist). Si se indica, la API también sirve la web en el
   // mismo origen; si no, solo responde la API (desarrollo, donde la web la sirve Vite, y pruebas).
   clientDistDir?: string;
+  // Tras un inicio de sesión correcto (p. ej. limpieza oportunista de sesiones en serverless, ver
+  // auth/opportunisticPurge.ts). No se espera ni afecta a la respuesta.
+  onLoginSucceeded?: () => void;
 }
 
 // No abre ningún puerto: permite probar la API con Supertest.
@@ -96,6 +99,7 @@ export const createApp = (deps: AppDependencies): Express => {
       emailLogId: deps.emailLogId,
       loginEmailIpLimiter: limiters.loginEmailIp,
       resendEmailIpLimiter: limiters.resendEmailIp,
+      ...(deps.onLoginSucceeded ? { onLoginSucceeded: deps.onLoginSucceeded } : {}),
     }),
   );
 

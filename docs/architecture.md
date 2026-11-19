@@ -241,7 +241,29 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
 - **Limpieza periódica** (`auth/sessionPurge.ts`): `purgeExpired` al arrancar y cada hora. El
   temporizador es `unref` (no mantiene vivo el proceso), no hay dos ejecuciones simultáneas, `stop()`
   espera a la ejecución en curso antes de cerrar el pool y un fallo se registra (solo el código del
-  error) sin tumbar el proceso.
+  error) sin tumbar el proceso. Es para servidores de larga duración (local, Render): un temporizador
+  no es fiable en serverless.
+- **Tareas en segundo plano y limpieza en serverless (fase C del plan de Vercel)**. Una función
+  serverless puede congelarse en cuanto responde, así que el trabajo posterior a la respuesta y los
+  temporizadores no son fiables. Piezas nuevas (aún no conectadas al arranque: lo hará la adaptación
+  a Vercel):
+  - `auth/waitUntilTasks.ts` (`createWaitUntilBackgroundTasks`): implementa la misma interfaz
+    `BackgroundTasks` que el servicio de verificación ya aceptaba por inyección (`deps.background`),
+    y entrega a `waitUntil` de `@vercel/functions` la promesa del trabajo pendiente para que la
+    plataforma mantenga viva la invocación hasta que termine (dentro de su duración máxima). No cambia
+    el contrato del reenvío de verificación: sigue respondiendo ANTES de consultar si la cuenta
+    existe. La promesa entregada nunca rechaza (las tareas capturan sus errores) y si `waitUntil`
+    lanza (sin contexto de plataforma) se informa pero la petición no se ve afectada. Fuera de Vercel
+    `waitUntil` no hace nada y la tarea se ejecuta igualmente.
+  - `auth/opportunisticPurge.ts` (`createOpportunisticPurge`): limpieza de sesiones caducadas
+    disparada por un inicio de sesión correcto (`AppDependencies.onLoginSucceeded`), en segundo
+    plano y como mucho una vez por hora por instancia (nunca dos a la vez). Un fallo se registra solo
+    con su código y no se reintenta hasta el siguiente intervalo; nunca afecta al login. Es solo
+    higiene: las sesiones caducadas ya no se resuelven (lo decide PostgreSQL en cada consulta).
+    Alternativa descartada: Vercel Cron (en el plan Hobby, una vez al día) exigiría un endpoint
+    protegido con un secreto.
+  - Dependencia nueva: `@vercel/functions` 3.x (solo para `waitUntil`). Arrastra `@vercel/oidc` y sus
+    dependencias transitivas.
 - **Limitación: no desplegar públicamente.** Aunque ya hay límites, la API no está lista para
   producción: faltan el almacén compartido (si hay varias instancias), la configuración de proxy real,
   la retención de logs con IP, copias de seguridad, TLS y la revisión de seguridad de la Fase 6. Cada
