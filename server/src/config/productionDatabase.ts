@@ -1,4 +1,4 @@
-// Guardas para el script de migraciones de PRODUCCIÓN (scripts/migrateProduction.ts). Se ejecutan en
+// Guardas para el script de migraciones de PRODUCCIÓN y STAGING (scripts/migrateProduction.ts). Se ejecutan en
 // dos fases:
 //
 //  1. `assertSafeProductionDatabaseUrl`: solo mira el texto de la URL. Es una función pura: no abre
@@ -16,11 +16,12 @@ export class UnsafeProductionDatabaseError extends Error {}
 // comprueba que ambas coinciden.
 export const DISPOSABLE_TEST_DB_MARKER = 'dogapp-disposable-test-db';
 
-// Lista PERMITIDA de nombres: minúsculas, dígitos y guiones bajos, y acabado en «_prod». Es una lista
-// permitida (y no una de bloqueo de «dev» y «test») para que un nombre inesperado no pase por defecto.
-const PRODUCTION_DATABASE_NAME = /^[a-z][a-z0-9_]*_prod$/;
-// Aun cumpliendo lo anterior, un nombre con un segmento «dev» o «test» (p. ej. dogapp_dev_prod) es una
-// confusión probable: se rechaza.
+// Lista PERMITIDA de nombres: minúsculas, dígitos y guiones bajos, y acabado en «_prod» (producción) o
+// «_staging» (entorno de pruebas desplegado en un servicio gestionado). Es una lista permitida (y no una de
+// bloqueo de «dev» y «test») para que un nombre inesperado no pase por defecto.
+const PRODUCTION_DATABASE_NAME = /^[a-z][a-z0-9_]*_(prod|staging)$/;
+// Aun cumpliendo lo anterior, un nombre con un segmento «dev» o «test» (p. ej. dogapp_dev_prod o
+// dogapp_test_staging) es una confusión probable: se rechaza.
 const FORBIDDEN_NAME_SEGMENTS = new Set(['dev', 'development', 'test', 'testing']);
 
 // Parámetros de conexión que se admiten en la URL. Todos los demás se rechazan: en `pg`, un parámetro de
@@ -148,7 +149,7 @@ export const assertSafeProductionDatabaseUrl = (
 
   if (isLocalHost(target.host)) {
     throw new UnsafeProductionDatabaseError(
-      'DATABASE_URL apunta a la máquina local (localhost, loopback o sin host): no es producción',
+      'DATABASE_URL apunta a la máquina local (localhost, loopback o sin host): no es producción ni staging',
     );
   }
   // El endpoint «-pooler» de Neon (PgBouncer en modo transacción) no sirve para migrar: el bloqueo de sesión
@@ -163,7 +164,7 @@ export const assertSafeProductionDatabaseUrl = (
   if (!isProductionDatabaseName(target.database)) {
     throw new UnsafeProductionDatabaseError(
       `La base «${target.database.slice(0, 60)}» no está en la lista permitida: ` +
-        'el nombre debe terminar en «_prod» (minúsculas, dígitos y «_»), sin segmentos «dev» ni «test»',
+        'el nombre debe terminar en «_prod» o «_staging» (minúsculas, dígitos y «_»), sin segmentos «dev» ni «test»',
     );
   }
 
@@ -174,7 +175,7 @@ export const assertSafeProductionDatabaseUrl = (
     const testTarget = parseTarget(testUrl, 'TEST_DATABASE_URL');
     if (sameTarget(target, testTarget)) {
       throw new UnsafeProductionDatabaseError(
-        'DATABASE_URL apunta a la misma base que TEST_DATABASE_URL: no se migra producción sobre ella',
+        'DATABASE_URL apunta a la misma base que TEST_DATABASE_URL: no se migra producción ni staging sobre ella',
       );
     }
   }
@@ -203,7 +204,7 @@ export const assertConnectedToProductionDatabase = async (
 
   if (!isProductionDatabaseName(name)) {
     throw new UnsafeProductionDatabaseError(
-      `Conectado a «${name.slice(0, 60)}», que no está en la lista permitida (debe terminar en «_prod»)`,
+      `Conectado a «${name.slice(0, 60)}», que no está en la lista permitida (debe terminar en «_prod» o «_staging»)`,
     );
   }
   if (name !== expected.database) {
@@ -215,7 +216,7 @@ export const assertConnectedToProductionDatabase = async (
   if (comment !== null && comment.toLowerCase().includes(DISPOSABLE_TEST_DB_MARKER)) {
     throw new UnsafeProductionDatabaseError(
       `La base «${name}» está marcada como base de pruebas desechable (${DISPOSABLE_TEST_DB_MARKER}): ` +
-        'no se migra producción sobre ella',
+        'no se migra producción ni staging sobre ella',
     );
   }
 };

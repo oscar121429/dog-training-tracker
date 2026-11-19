@@ -1199,6 +1199,13 @@ Estado: **implementado y probado solo con pruebas unitarias; no desplegado ni pr
   Vercel** (cada instancia tiene su propio pool). `keepAlive` activado. En ejecución se usa el endpoint `-pooler` de Neon.
 - **Migraciones**: `migrate:prod` rechaza una `DATABASE_URL` con host `-pooler` (el bloqueo de sesión de las migraciones no
   funciona a través del pooler): hay que usar el host directo. El mensaje no incluye el host.
+  Además de producción, `migrate:prod` migra una base de **staging**: la lista permitida de nombres
+  (`config/productionDatabase.ts`) admite los terminados en `_prod` y en `_staging` (minúsculas, dígitos y `_`; sin
+  segmentos `dev`/`test`), y nada más. Se mantienen todas las demás guardas, también para staging: host remoto (no
+  localhost), sin `-pooler`, sin parámetros que cambien el destino, distinta de `TEST_DATABASE_URL`, base real
+  conectada igual a la de la URL y sin la marca de base de pruebas desechable, `--confirm <nombre>` exacto
+  (`--confirm dogapp_staging` solo vale para una URL de `dogapp_staging`) y solo «up». Ejemplo (en tu terminal, con
+  `DATABASE_URL` solo en esa sesión): `npm run migrate:prod -- --confirm dogapp_staging`.
 - **`vercel.json`**: región `fra1`; build `npm run build` y salida `client/dist`; función `api/index.mjs`
   (`maxDuration` 30 s, `includeFiles: server/dist/**`); rewrites `/api/(.*)` → función y fallback SPA → `/index.html`
   (excluye `/api/`, `/assets/` y cualquier ruta con un punto, para que un chunk antiguo dé 404 y no HTML); y, para lo que

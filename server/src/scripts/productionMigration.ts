@@ -49,7 +49,7 @@ const CONFIRM_FLAG = '--confirm';
 
 const MISSING_CONFIRM_MESSAGE =
   'Falta --confirm <nombre_de_la_base>: escribe el nombre de la base de datos que vas a migrar ' +
-  '(por ejemplo: --confirm dogapp_prod) y debe coincidir exactamente con el de DATABASE_URL';
+  '(por ejemplo: --confirm dogapp_prod o --confirm dogapp_staging) y debe coincidir exactamente con el de DATABASE_URL';
 
 // Argumentos admitidos, y solo estos: [up] --confirm <nombre>  |  [up] --confirm=<nombre>.
 // «up» es opcional (es lo único que hace el script). Revertir (down), rehacer o cualquier otra orden u
