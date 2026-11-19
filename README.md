@@ -36,7 +36,12 @@ cabecera `Origin` coincida con él, así que en desarrollo hay que abrir la web 
 `TRUST_PROXY` (opcional, `false` por defecto) indica cuántos proxies de confianza hay entre el
 cliente y la API; solo admite `false` o un número de 1 a 10, nunca `true`. Debe coincidir con la
 infraestructura real: de menos, todos compartirán la IP del proxy; de más, un cliente podrá
-falsificar su IP y eludir los límites de peticiones. `RESEND_API_KEY` y `EMAIL_FROM` configuran el envío del correo de verificación con
+falsificar su IP y eludir los límites de peticiones. `REGISTRATION_OPEN` (opcional, `false` por defecto) abre o cierra el registro de cuentas nuevas: con la
+variable ausente o en `false`, `POST /api/auth/register` responde 403 `REGISTRATION_CLOSED`; solo el
+valor exacto `true` lo abre (cualquier otro valor impide arrancar). Para abrirlo, cambia la variable a
+`true` y reinicia el servidor (en un alojamiento como Vercel: actualiza la variable de entorno y vuelve a
+desplegar); para cerrarlo, ponla en `false` (o bórrala) y reinicia. No hay ninguna ruta de la API que lo
+cambie. Iniciar sesión y verificar el correo no dependen de esta variable. `RESEND_API_KEY` y `EMAIL_FROM` configuran el envío del correo de verificación con
 [Resend](https://resend.com) (ver "Correo de verificación"). `LOG_HASH_KEY` (mínimo 32 caracteres) es la
 clave con la que se identifican los correos en los logs de seguridad; es obligatoria en producción y
 en desarrollo se usa una efímera si falta. Genera una con

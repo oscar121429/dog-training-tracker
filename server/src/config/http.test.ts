@@ -6,6 +6,7 @@ describe('buildHttpConfig', () => {
     expect(buildHttpConfig({ APP_ORIGIN: 'http://localhost:5173' })).toEqual({
       appOrigin: 'http://localhost:5173',
       trustProxy: false,
+      registrationOpen: false,
       sessionCookie: { name: 'dogapp_sid', secure: false },
     });
   });
@@ -14,6 +15,7 @@ describe('buildHttpConfig', () => {
     expect(buildHttpConfig({ APP_ORIGIN: 'https://app.example.com' })).toEqual({
       appOrigin: 'https://app.example.com',
       trustProxy: false,
+      registrationOpen: false,
       sessionCookie: { name: '__Host-dogapp_sid', secure: true },
     });
   });
@@ -33,6 +35,17 @@ describe('buildHttpConfig', () => {
     expect(
       buildHttpConfig({ APP_ORIGIN: 'http://localhost:5173', TRUST_PROXY: 2 }).trustProxy,
     ).toBe(2);
+  });
+
+  it('registrationOpen es false por defecto y solo true si se indica expresamente', () => {
+    const origin = 'http://localhost:5173';
+    expect(buildHttpConfig({ APP_ORIGIN: origin }).registrationOpen).toBe(false);
+    expect(buildHttpConfig({ APP_ORIGIN: origin, REGISTRATION_OPEN: false }).registrationOpen).toBe(
+      false,
+    );
+    expect(buildHttpConfig({ APP_ORIGIN: origin, REGISTRATION_OPEN: true }).registrationOpen).toBe(
+      true,
+    );
   });
 
   it('exporta los nombres acordados', () => {

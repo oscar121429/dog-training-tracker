@@ -11,8 +11,9 @@ import type { VerificationService } from '../auth/verificationService.js';
 import { generateVerificationToken } from '../auth/verificationTokens.js';
 import { buildHttpConfig } from '../config/http.js';
 import { createSecurityLogger } from '../logging/securityLog.js';
+import type { RateLimitSettings } from '../middleware/rateLimit.js';
 import { getSetCookies } from '../testing/setCookie.js';
-import { TEST_APP_ORIGIN, testAppDeps } from '../testing/testApp.js';
+import { TEST_APP_ORIGIN, testAppDeps, unlimitedRateLimits } from '../testing/testApp.js';
 
 const USER_ID = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
 const PASSWORD = 'una-clave-larga-123';
@@ -30,7 +31,13 @@ const okResult = (): { result: RegisterResult; token: string } => {
   };
 };
 
-const setup = (options: { appOrigin?: string } = {}) => {
+const setup = (
+  options: {
+    appOrigin?: string;
+    registrationOpen?: boolean;
+    rateLimits?: RateLimitSettings;
+  } = {},
+) => {
   const lines: string[] = [];
   const securityLogger = createSecurityLogger({
     info: (line) => lines.push(line),
@@ -48,7 +55,10 @@ const setup = (options: { appOrigin?: string } = {}) => {
     verify: vi.fn<VerificationService['verify']>(),
     drain: vi.fn<VerificationService['drain']>().mockResolvedValue(undefined),
   };
-  const httpConfig = buildHttpConfig({ APP_ORIGIN: options.appOrigin ?? TEST_APP_ORIGIN });
+  const httpConfig = buildHttpConfig({
+    APP_ORIGIN: options.appOrigin ?? TEST_APP_ORIGIN,
+    REGISTRATION_OPEN: options.registrationOpen ?? true,
+  });
   const app = createApp(
     testAppDeps({
       checkDatabase: async () => true,
@@ -56,6 +66,7 @@ const setup = (options: { appOrigin?: string } = {}) => {
       verificationService,
       httpConfig,
       securityLogger,
+      ...(options.rateLimits ? { rateLimits: options.rateLimits } : {}),
     }),
   );
   return { app, authService, verificationService, lines, origin: httpConfig.appOrigin };
@@ -467,5 +478,163 @@ describe('POST /api/auth/register: registro de seguridad', () => {
     ]) {
       expect(everything).not.toContain(secret);
     }
+  });
+});
+
+describe('POST /api/auth/register: registro cerrado (REGISTRATION_OPEN)', () => {
+  it('con la configuración por defecto (variable ausente) el registro está cerrado', async () => {
+    const authService = {
+      register: vi.fn<AuthService['register']>(),
+      login: vi.fn<AuthService['login']>(),
+      logout: vi.fn<AuthService['logout']>(),
+      resolveSession: vi.fn<AuthService['resolveSession']>(),
+    };
+    const app = createApp(
+      testAppDeps({
+        checkDatabase: async () => true,
+        authService,
+        httpConfig: buildHttpConfig({ APP_ORIGIN: TEST_APP_ORIGIN }),
+      }),
+    );
+
+    const response = await register(app, validBody);
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe('REGISTRATION_CLOSED');
+    expect(authService.register).not.toHaveBeenCalled();
+  });
+
+  it('cerrado: 403 REGISTRATION_CLOSED con el formato de error, sin servicio, correo ni cookie', async () => {
+    const { app, authService, verificationService } = setup({ registrationOpen: false });
+
+    const response = await register(app, validBody);
+
+    expect(response.status).toBe(403);
+    expect(apiErrorResponseSchema.parse(response.body)).toEqual({
+      error: {
+        code: 'REGISTRATION_CLOSED',
+        message: 'La creación de cuentas no está disponible temporalmente',
+      },
+    });
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(getSetCookies(response.headers)).toEqual([]);
+    expect(authService.register).not.toHaveBeenCalled();
+    expect(verificationService.deliver).not.toHaveBeenCalled();
+  });
+
+  it('cerrado: se rechaza antes de analizar el cuerpo (inválido, sin Content-Type o enorme)', async () => {
+    const { app, authService } = setup({ registrationOpen: false });
+
+    for (const send of [
+      register(app, { email: 'x', password: 'corta' }),
+      request(app).post(REGISTER).set('Origin', TEST_APP_ORIGIN).send('no es json'),
+      request(app)
+        .post(REGISTER)
+        .set('Origin', TEST_APP_ORIGIN)
+        .set('Content-Type', 'application/json')
+        .send(JSON.stringify({ email: 'ana@example.com', password: 'a'.repeat(200_000) })),
+    ]) {
+      const response = await send;
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe('REGISTRATION_CLOSED');
+    }
+    expect(authService.register).not.toHaveBeenCalled();
+  });
+
+  it('cerrado: una petición rechazada NO consume el límite de registros', async () => {
+    const { app, authService } = setup({
+      registrationOpen: false,
+      rateLimits: { ...unlimitedRateLimits, registerPerIp: { windowMs: 60_000, limit: 1 } },
+    });
+
+    // Con límite 1, la segunda petición ya sería un 429 si las rechazadas consumieran cupo.
+    for (let i = 0; i < 4; i += 1) {
+      const response = await register(app, validBody);
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe('REGISTRATION_CLOSED');
+    }
+    expect(authService.register).not.toHaveBeenCalled();
+  });
+
+  it('abierto: el límite de registros sigue funcionando (429 al superarlo)', async () => {
+    const { app, authService } = setup({
+      registrationOpen: true,
+      rateLimits: { ...unlimitedRateLimits, registerPerIp: { windowMs: 60_000, limit: 1 } },
+    });
+    authService.register.mockResolvedValue(okResult().result);
+
+    expect((await register(app, validBody)).status).toBe(201);
+    const limited = await register(app, validBody);
+    expect(limited.status).toBe(429);
+    expect(limited.body.error.code).toBe('RATE_LIMITED');
+  });
+
+  it('abierto (REGISTRATION_OPEN=true): el registro funciona', async () => {
+    const { app, authService } = setup({ registrationOpen: true });
+    authService.register.mockResolvedValue(okResult().result);
+
+    const response = await register(app, validBody);
+
+    expect(response.status).toBe(201);
+    expect(authService.register).toHaveBeenCalledTimes(1);
+  });
+
+  it('el Origin se comprueba ANTES que el cierre: un origen ajeno recibe ORIGIN_NOT_ALLOWED', async () => {
+    const { app } = setup({ registrationOpen: false });
+
+    const response = await register(app, validBody, 'https://evil.example');
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe('ORIGIN_NOT_ALLOWED');
+  });
+
+  it('no afecta a login, reenvío ni verificación de correo, ni a la sesión', async () => {
+    const { app, authService, verificationService } = setup({ registrationOpen: false });
+    authService.login.mockResolvedValue({ ok: false, error: 'INVALID_CREDENTIALS' });
+    verificationService.verify.mockResolvedValue({ ok: false, error: 'INVALID_TOKEN' });
+
+    const login = await request(app)
+      .post('/api/auth/login')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify(validBody));
+    expect(login.status).toBe(401);
+    expect(login.body.error.code).toBe('INVALID_CREDENTIALS');
+
+    const resend = await request(app)
+      .post('/api/auth/verification/resend')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ email: 'ana@example.com' }));
+    expect(resend.status).toBe(202);
+    expect(verificationService.requestResend).toHaveBeenCalledTimes(1);
+
+    const verify = await request(app)
+      .post('/api/auth/verify-email')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ token: 'x' }));
+    expect(verify.body.error?.code).not.toBe('REGISTRATION_CLOSED');
+
+    expect((await request(app).get('/api/auth/session')).status).toBe(401);
+  });
+
+  it('registra solo register_closed con la lista blanca: sin correo, contraseña ni cuerpo', async () => {
+    const { app, lines } = setup({ registrationOpen: false });
+
+    await register(app, { email: 'secreto@example.com', password: 'clave-super-secreta-1' });
+
+    const entries = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      level: 'warn',
+      event: 'register_closed',
+      method: 'POST',
+      path: REGISTER,
+      status: 403,
+    });
+    const everything = lines.join('\n');
+    expect(everything).not.toContain('secreto@example.com');
+    expect(everything).not.toContain('clave-super-secreta-1');
   });
 });

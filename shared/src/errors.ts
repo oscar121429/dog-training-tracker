@@ -7,6 +7,8 @@ export const API_ERROR_CODES = {
   originNotAllowed: 'ORIGIN_NOT_ALLOWED',
   unsupportedMediaType: 'UNSUPPORTED_MEDIA_TYPE',
   emailTaken: 'EMAIL_TAKEN',
+  // Registro cerrado (REGISTRATION_OPEN distinto de "true"): HTTP 403.
+  registrationClosed: 'REGISTRATION_CLOSED',
   passwordTooCommon: 'PASSWORD_TOO_COMMON',
   invalidCredentials: 'INVALID_CREDENTIALS',
   unauthenticated: 'UNAUTHENTICATED',

@@ -16,6 +16,7 @@ export type SecurityEvent =
   | 'origin_rejected'
   | 'unsupported_media_type'
   | 'validation_failed'
+  | 'register_closed'
   | 'register_email_taken'
   | 'register_password_too_common'
   | 'register_succeeded'
@@ -40,6 +41,7 @@ const WARN_EVENTS: ReadonlySet<SecurityEvent> = new Set([
   'origin_rejected',
   'unsupported_media_type',
   'validation_failed',
+  'register_closed',
   'register_email_taken',
   'register_password_too_common',
   'login_failed',
@@ -85,6 +87,7 @@ const EVENT_FIELDS: Record<SecurityEvent, readonly FieldName[]> = {
   origin_rejected: ['origin'],
   unsupported_media_type: [],
   validation_failed: [],
+  register_closed: [],
   register_email_taken: [],
   register_password_too_common: [],
   register_succeeded: ['userId'],

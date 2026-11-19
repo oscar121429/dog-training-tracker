@@ -112,6 +112,14 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
   HEAD y OPTIONS) debe existir y coincidir exactamente con `APP_ORIGIN`; ausente, `null` u otro valor
   da 403 `ORIGIN_NOT_ALLOWED` sin reflejar el valor recibido. Un cliente que no sea un navegador (curl,
   Postman) no lo envía y es rechazado: la API es solo para la web propia.
+- **Registro cerrado por defecto** (`middleware/requireRegistrationOpen.ts`): `REGISTRATION_OPEN`
+  (`true` o `false`; ausente = cerrado; cualquier otro valor impide arrancar) se lee al iniciar el
+  servidor y llega a `HttpConfig.registrationOpen`. Con el registro cerrado, `POST /api/auth/register`
+  responde 403 `REGISTRATION_CLOSED` (evento `register_closed`, sin datos de la petición). La
+  comprobación va DESPUÉS de `Origin` y ANTES del límite de registros y del análisis del cuerpo: una
+  petición rechazada no consume cupo ni se procesa. Solo se cambia desde el entorno (en Vercel, con
+  una variable y un nuevo despliegue); no hay ningún endpoint que la modifique. Login, reenvío y
+  verificación de correo no se ven afectados.
 - **Registro**: exige `Content-Type: application/json` (415), valida con `registerRequestSchema`
   (400 `VALIDATION_ERROR` con `details` opcionales `{path, message}` que nunca incluyen valores ni
   nombran claves desconocidas) y llama a `authService.register`.
@@ -164,7 +172,7 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
     mismo correo, y sin la clave no se revierte con un diccionario. Cambiar la clave cambia todos los
     identificadores.
   - Eventos: `origin_rejected`, `unsupported_media_type`, `validation_failed`,
-    `register_email_taken`, `register_password_too_common`, `register_succeeded`,
+    `register_closed`, `register_email_taken`, `register_password_too_common`, `register_succeeded`,
     `login_succeeded`, `login_failed`, `logout_succeeded`, `csrf_rejected`, `rate_limited`,
     `session_revocation_failed`, `session_purged`, `session_purge_failed`,
     `verification_email_sent`, `verification_email_skipped`, `verification_email_failed`,
@@ -177,7 +185,7 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
   | Ruta                                 | Acceso                | Protecciones                                          |
   | ------------------------------------ | --------------------- | ----------------------------------------------------- |
   | `GET /api/health`                    | Pública               | —                                                     |
-  | `POST /api/auth/register`            | Pública (crea cuenta) | `Origin`, límite por IP, JSON, Zod                    |
+  | `POST /api/auth/register`            | Pública (crea cuenta) | `Origin`, registro abierto, límite por IP, JSON, Zod  |
   | `POST /api/auth/login`               | Pública (crea sesión) | `Origin`, límites por IP y por correo + IP, JSON, Zod |
   | `POST /api/auth/verify-email`        | Pública               | `Origin`, límite por IP, JSON, Zod                    |
   | `POST /api/auth/verification/resend` | Pública               | `Origin`, límites por IP y por correo + IP, JSON, Zod |
@@ -222,6 +230,7 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
     entre instancias: con varias instancias hará falta un almacén compartido); un cliente abusivo
     bloquea a quien comparta su IP; no hay bloqueo de cuentas. Por sí solo no constituye una solución
     de producción completa.
+- **`REGISTRATION_OPEN`**: `false` por defecto (registro cerrado). Solo `true` o `false`; ver «Registro cerrado por defecto».
 - **`TRUST_PROXY`**: `false` por defecto (se usa la IP de la conexión y se ignora
   `X-Forwarded-For`). Solo se admite `false` o un número de saltos de 1 a 10; `true` se rechaza
   porque permitiría falsificar la IP y eludir los límites. El número debe ser EXACTAMENTE el de proxies

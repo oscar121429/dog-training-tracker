@@ -51,6 +51,7 @@ describe('API_ERROR_CODES', () => {
       originNotAllowed: 'ORIGIN_NOT_ALLOWED',
       unsupportedMediaType: 'UNSUPPORTED_MEDIA_TYPE',
       emailTaken: 'EMAIL_TAKEN',
+      registrationClosed: 'REGISTRATION_CLOSED',
       passwordTooCommon: 'PASSWORD_TOO_COMMON',
       invalidCredentials: 'INVALID_CREDENTIALS',
       unauthenticated: 'UNAUTHENTICATED',

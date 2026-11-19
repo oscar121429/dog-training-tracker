@@ -87,6 +87,35 @@ describe('loadEnv: APP_ORIGIN', () => {
   });
 });
 
+describe('loadEnv: REGISTRATION_OPEN', () => {
+  it('con la variable ausente el registro está cerrado (también en producción)', () => {
+    expect(loadEnv({ ...base }).REGISTRATION_OPEN).toBe(false);
+  });
+
+  it('"false" lo mantiene cerrado y "true" lo abre', () => {
+    expect(loadEnv({ ...base, REGISTRATION_OPEN: 'false' }).REGISTRATION_OPEN).toBe(false);
+    expect(loadEnv({ ...base, REGISTRATION_OPEN: 'true' }).REGISTRATION_OPEN).toBe(true);
+  });
+
+  it.each(['TRUE', 'True', '1', '0', 'yes', 'si', '', ' true', 'true '])(
+    'rechaza %j: solo se admite "true" o "false" (no se abre por accidente)',
+    (value) => {
+      expect(() => loadEnv({ ...base, REGISTRATION_OPEN: value })).toThrow(/REGISTRATION_OPEN/);
+    },
+  );
+
+  it('el mensaje de error nombra la variable pero no repite el valor', () => {
+    let message = '';
+    try {
+      loadEnv({ ...base, REGISTRATION_OPEN: 'valor-raro-xyz' });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/REGISTRATION_OPEN/);
+    expect(message).not.toContain('valor-raro-xyz');
+  });
+});
+
 describe('loadEnv: TRUST_PROXY', () => {
   it('es false por defecto, también si se indica "false"', () => {
     expect(loadEnv({ ...base }).TRUST_PROXY).toBe(false);

@@ -57,6 +57,7 @@ const setup = (
   const httpConfig = buildHttpConfig({
     APP_ORIGIN: options.appOrigin ?? TEST_APP_ORIGIN,
     TRUST_PROXY: options.trustProxy ?? false,
+    REGISTRATION_OPEN: true,
   });
   const app = createApp(
     testAppDeps({

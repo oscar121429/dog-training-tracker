@@ -70,6 +70,17 @@ describe('RegisterPage', () => {
     expect(alert.textContent).not.toMatch(/ya existe|ya está registrado|en uso/i);
   });
 
+  it('con el registro cerrado muestra un mensaje claro y sin detalles técnicos', async () => {
+    service.register.mockResolvedValue({ kind: 'registration_closed' });
+    renderApp('/register');
+    await fillAndSubmit('ana@example.com', VALID_PASSWORD);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('La creación de cuentas no está disponible temporalmente.');
+    expect(alert.textContent).not.toMatch(/REGISTRATION|variable|entorno|403/i);
+    expect(screen.queryByRole('heading', { name: 'Verifica tu correo' })).toBeNull();
+  });
+
   it('señala una contraseña común en el campo', async () => {
     service.register.mockResolvedValue({ kind: 'password_too_common' });
     renderApp('/register');

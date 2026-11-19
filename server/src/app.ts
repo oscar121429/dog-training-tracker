@@ -8,6 +8,7 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createClientApp } from './middleware/clientApp.js';
 import { noStore } from './middleware/noStore.js';
 import { createOriginCheck } from './middleware/originCheck.js';
+import { createRequireRegistrationOpen } from './middleware/requireRegistrationOpen.js';
 import {
   DEFAULT_RATE_LIMITS,
   createRateLimiters,
@@ -75,6 +76,8 @@ export const createApp = (deps: AppDependencies): Express => {
   app.use('/api/training-logs', noStore);
   // Origin exacto en las peticiones que cambian estado, ANTES de procesar ningún cuerpo.
   app.use('/api', createOriginCheck(deps.httpConfig, logger));
+  // Registro cerrado por defecto: se rechaza ANTES del límite (no consume cupo) y del cuerpo.
+  app.post('/api/auth/register', createRequireRegistrationOpen(deps.httpConfig, logger));
   // Límites por IP de registro y login, también antes de analizar el cuerpo (no lo necesitan).
   app.post('/api/auth/register', limiters.registerIp);
   app.post('/api/auth/login', limiters.loginIp);

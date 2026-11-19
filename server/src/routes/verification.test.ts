@@ -48,6 +48,7 @@ const setup = (options: { rateLimits?: RateLimitSettings; trustProxy?: false | n
       httpConfig: buildHttpConfig({
         APP_ORIGIN: TEST_APP_ORIGIN,
         TRUST_PROXY: options.trustProxy ?? false,
+        REGISTRATION_OPEN: true,
       }),
       securityLogger,
       rateLimits: options.rateLimits ?? unlimitedRateLimits,

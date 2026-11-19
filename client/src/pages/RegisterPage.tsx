@@ -63,6 +63,9 @@ export const RegisterPage = () => {
       case 'validation':
         setFormError('Revisa el correo y la contraseña e inténtalo de nuevo.');
         break;
+      case 'registration_closed':
+        setFormError('La creación de cuentas no está disponible temporalmente.');
+        break;
       case 'rate_limited':
         setFormError('Has hecho demasiados intentos. Espera un rato e inténtalo de nuevo.');
         break;

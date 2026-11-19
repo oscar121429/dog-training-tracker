@@ -19,6 +19,8 @@ export type RegisterOutcome =
   // Correo ya registrado (409). La interfaz no debe confirmarlo: mensaje genérico.
   | { kind: 'unavailable' }
   | { kind: 'validation' }
+  // Registro cerrado por la configuración del servidor (403 REGISTRATION_CLOSED).
+  | { kind: 'registration_closed' }
   | { kind: 'rate_limited' }
   | { kind: 'error' };
 
@@ -118,6 +120,7 @@ export const register = async (input: RegisterRequestInput): Promise<RegisterOut
     const code = errorCodeOf(body);
     if (code === API_ERROR_CODES.emailTaken) return { kind: 'unavailable' };
     if (code === API_ERROR_CODES.passwordTooCommon) return { kind: 'password_too_common' };
+    if (code === API_ERROR_CODES.registrationClosed) return { kind: 'registration_closed' };
     if (code === API_ERROR_CODES.validationError) return { kind: 'validation' };
     return { kind: 'error' };
   } catch {

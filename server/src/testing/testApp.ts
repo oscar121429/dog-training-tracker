@@ -11,7 +11,10 @@ import { createEmailLogId } from '../logging/emailLogId.js';
 
 // Origen y configuración HTTP de desarrollo para las pruebas.
 export const TEST_APP_ORIGIN = 'http://localhost:5173';
-export const testHttpConfig = buildHttpConfig({ APP_ORIGIN: TEST_APP_ORIGIN });
+export const testHttpConfig = buildHttpConfig({
+  APP_ORIGIN: TEST_APP_ORIGIN,
+  REGISTRATION_OPEN: true,
+});
 
 // Clave de pruebas para el HMAC de los correos (no es un secreto real).
 export const TEST_LOG_HASH_KEY = 't'.repeat(32);

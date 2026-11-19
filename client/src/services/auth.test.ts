@@ -46,6 +46,9 @@ describe('register', () => {
     [409, 'EMAIL_TAKEN', 'unavailable'],
     [400, 'PASSWORD_TOO_COMMON', 'password_too_common'],
     [400, 'VALIDATION_ERROR', 'validation'],
+    [403, 'REGISTRATION_CLOSED', 'registration_closed'],
+    // Otro 403 (Origin o CSRF) no es «registro cerrado».
+    [403, 'ORIGIN_NOT_ALLOWED', 'error'],
     [500, 'INTERNAL_ERROR', 'error'],
   ])('traduce %i %s a %s', async (status, code, kind) => {
     mockFetch(jsonResponse(status, errorBody(code)));

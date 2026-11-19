@@ -64,6 +64,7 @@ describe('autenticación HTTP completa con PostgreSQL de pruebas', () => {
         httpConfig: buildHttpConfig({
           APP_ORIGIN: TEST_APP_ORIGIN,
           TRUST_PROXY: options.trustProxy ?? false,
+          REGISTRATION_OPEN: true,
         }),
         securityLogger: logger,
         rateLimits: options.rateLimits ?? unlimitedRateLimits,

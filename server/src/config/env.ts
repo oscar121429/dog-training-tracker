@@ -71,6 +71,8 @@ const envSchema = z
       }),
     APP_ORIGIN: z.string().min(1).optional(),
     TRUST_PROXY: z.string().optional(),
+    // Registro de cuentas nuevas: cerrado salvo que valga exactamente "true".
+    REGISTRATION_OPEN: z.enum(['true', 'false']).optional(),
     LOG_HASH_KEY: z.string().optional(),
     RESEND_API_KEY: z.string().optional(),
     EMAIL_FROM: z.string().optional(),
@@ -204,6 +206,8 @@ const envSchema = z
     ...env,
     APP_ORIGIN: env.APP_ORIGIN ?? DEFAULT_DEV_APP_ORIGIN,
     DEV_MAILBOX: env.DEV_MAILBOX === 'true',
+    // Cerrado por defecto (variable ausente o "false").
+    REGISTRATION_OPEN: env.REGISTRATION_OPEN === 'true',
     // false (por defecto) o el número de saltos que Express debe considerar de confianza.
     TRUST_PROXY:
       env.TRUST_PROXY === undefined || env.TRUST_PROXY === 'false'
