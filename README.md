@@ -151,7 +151,7 @@ barra superior se trunca en vista móvil (ver `docs/roadmap.md`).
 > `npm run test:int`. Tras esas ejecuciones la base quedó con las 8 migraciones entonces existentes aplicadas y en orden, la marca
 > intacta, las tablas de aplicación vacías y sin restricciones temporales, tablas auxiliares ni conexiones
 > abiertas. `dogapp_dev` no se modificó. No marques como desechable ninguna base con datos que quieras conservar. La copia de seguridad de
-> `dogapp_dev` está fuera del repositorio. Hoy, con `create-pet-photos`, `dogapp_test` tiene las 9 migraciones.
+> `dogapp_dev` está fuera del repositorio. Hoy, con `create-rate-limits`, `dogapp_test` tiene las 10 migraciones.
 
 Usan una base **independiente y desechable** cuyo nombre debe terminar en `_test` y que debe llevar una
 **marca** en su propio comentario. Si necesitas crearla de nuevo, hazlo una vez con un superusuario de
@@ -332,7 +332,12 @@ Migraciones actuales:
   `ON DELETE CASCADE`, `CHECK` de tipo (JPEG, PNG, WebP), tamaño (≤ 512 KB y igual a la longitud real de
   los datos) y dimensiones (64–1024 px, cuadrada) e índice por usuario. Su `down` se niega a revertir si
   hay fotografías.
-- **Estado de las bases de datos:** `dogapp_dev` y `dogapp_test` tienen aplicadas las 9 migraciones. El 4 de noviembre de 2026 se migró `dogapp_dev` con una copia de seguridad previa y un ensayo en
+- `1793900000000_create-rate-limits`: **aplicada en `dogapp_test` y en `dogapp_dev` (19 de noviembre de 2026; con copia de seguridad previa verificada fuera del repositorio) — no en producción**. Crea la
+  tabla `rate_limits` de los contadores de límites de peticiones (migración **aditiva**: `key_hash` HMAC de
+  32 bytes como clave primaria, `hits >= 0`, `reset_at` e índice por `reset_at`; sin IP ni correo en claro). Su
+  `down` solo borra esta tabla de datos efímeros. **Debe aplicarse en cada base antes de arrancar esta versión**:
+  sin ella, las rutas de registro, login y verificación fallan cerradas (500).
+- **Estado de las bases de datos:** `dogapp_test` y `dogapp_dev` tienen aplicadas las 10 migraciones (la 10.ª, `create-rate-limits`, se aplicó en `dogapp_dev` el 19 de noviembre de 2026 con copia de seguridad previa; sus datos existentes quedaron intactos). El 4 de noviembre de 2026 se migró `dogapp_dev` con una copia de seguridad previa y un ensayo en
   `dogapp_test`: los registros existentes quedaron con `shift = NULL` y cada mascota con sus cuatro turnos
   activos y un plan vacío. Cuando una base de desarrollo tiene planes o puntuaciones por turno, el `down`
   de `add-training-shifts` se niega a revertir (protege los datos): la vía de retorno es una copia de

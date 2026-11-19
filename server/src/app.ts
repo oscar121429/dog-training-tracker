@@ -14,6 +14,7 @@ import {
   createRateLimiters,
   type RateLimitSettings,
 } from './middleware/rateLimit.js';
+import type { RateLimitStoreFactory } from './middleware/postgresRateLimitStore.js';
 import { createSecurityHeaders } from './middleware/securityHeaders.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
@@ -48,6 +49,9 @@ export interface AppDependencies {
   securityLogger?: SecurityLogger;
   // Por defecto, los límites aprobados (DEFAULT_RATE_LIMITS). Los tests los sustituyen.
   rateLimits?: RateLimitSettings;
+  // Almacén de los contadores de los límites (por defecto, en memoria). En producción, PostgreSQL:
+  // middleware/postgresRateLimitStore.ts.
+  rateLimitStoreFactory?: RateLimitStoreFactory;
   // Carpeta del build del cliente (client/dist). Si se indica, la API también sirve la web en el
   // mismo origen; si no, solo responde la API (desarrollo, donde la web la sirve Vite, y pruebas).
   clientDistDir?: string;
@@ -63,6 +67,7 @@ export const createApp = (deps: AppDependencies): Express => {
   const limiters = createRateLimiters(deps.rateLimits ?? DEFAULT_RATE_LIMITS, {
     logger,
     emailLogId: deps.emailLogId,
+    ...(deps.rateLimitStoreFactory ? { storeFactory: deps.rateLimitStoreFactory } : {}),
   });
 
   app.disable('x-powered-by');

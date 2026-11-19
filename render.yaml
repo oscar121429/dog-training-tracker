@@ -8,7 +8,10 @@
 # Decisiones reflejadas aquí:
 #  - Plan gratuito de Render (0,1 CPU, 512 MB): el servicio se duerme tras 15 min sin tráfico y despertarlo
 #    tarda ~1 minuto; Render puede reiniciarlo en cualquier momento. No hay Shell, disco ni más de 1 instancia.
-#  - Un solo servicio y una sola instancia (los límites de peticiones viven en memoria, por proceso).
+#  - Un solo servicio y una sola instancia (el plan gratuito no admite más). Los límites de peticiones ya NO
+#    viven en memoria: sus contadores están en PostgreSQL (tabla rate_limits), así que sobreviven a los
+#    reinicios y se compartirían entre instancias. Requiere la migración create-rate-limits aplicada en la base
+#    ANTES de desplegar esta versión (`npm run migrate:prod`); sin ella, registro, login y verificación fallan (500).
 #  - Sin despliegues automáticos ni previsualizaciones: cada despliegue es manual.
 #  - Sin Shell ni `preDeployCommand` en el plan gratuito: las migraciones de producción son MANUALES y se
 #    ejecutan desde tu equipo contra la base de Neon (`npm run migrate:prod -- --confirm dogapp_prod`).

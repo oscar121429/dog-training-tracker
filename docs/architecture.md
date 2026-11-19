@@ -226,10 +226,36 @@ frame-ancestors 'none'`); HSTS de 180 días solo si la web va por https; resto p
   (cuentan todas las peticiones, también las aceptadas) y 10 confirmaciones/15 min por IP. 429 genérico `RATE_LIMITED` con `Retry-After` y cabeceras `RateLimit` /
   `RateLimit-Policy`. Los límites por IP van antes de analizar el cuerpo; las IPv6 se agrupan por
   subred. Las peticiones rechazadas por `Origin` no consumen cupo.
-  - **Limitaciones**: el almacén es en memoria y por proceso (se vacía al reiniciar y no se comparte
-    entre instancias: con varias instancias hará falta un almacén compartido); un cliente abusivo
-    bloquea a quien comparta su IP; no hay bloqueo de cuentas. Por sí solo no constituye una solución
-    de producción completa.
+  - **Almacén persistente en PostgreSQL** (`middleware/postgresRateLimitStore.ts`, tabla `rate_limits`,
+    migración `1793900000000_create-rate-limits`). Los contadores se comparten entre todas las
+    instancias y sobreviven a los reinicios; sin `rateLimitStoreFactory` (pruebas unitarias) se usa el
+    almacén en memoria de la biblioteca. `server.ts` conecta el de PostgreSQL.
+    - **Tabla**: `key_hash bytea PRIMARY KEY` (HMAC-SHA-256, 32 bytes, `CHECK` de longitud), `hits integer`
+      (`CHECK (hits >= 0)`) y `reset_at timestamptz`, con un índice por `reset_at` para la limpieza. Sin
+      más columnas: no se guarda IP, correo ni fecha de creación.
+    - **HMAC**: la clave es `LOG_HASH_KEY`, pero se deriva una subclave propia (etiqueta
+      `dogapp:rate-limit-key:v1`) para separarla de los identificadores de correo de los logs, y cada
+      limitador tiene su prefijo (`login_ip:`, `register_ip:`…), de modo que el mismo identificador no
+      comparte contador entre limitadores. Rotar `LOG_HASH_KEY` reinicia los contadores.
+    - **Atomicidad**: `increment` es una única sentencia `INSERT … ON CONFLICT (key_hash) DO UPDATE`
+      (el bloqueo de la fila serializa los incrementos concurrentes, desde cualquier instancia) y la
+      caducidad de la ventana se decide con `now()` de PostgreSQL, no con la hora de cada instancia. Una
+      sola sentencia es compatible con el modo transacción del pooler de Neon. `decrement` no baja de 0.
+    - **Fallo cerrado**: si PostgreSQL falla, `increment` lanza `RateLimitStoreError` (mensaje fijo, sin el
+      detalle de `pg`); la biblioteca lo pasa al manejador de errores y la ruta responde 500 genérico
+      **sin invocar el servicio** (nunca se deja pasar sin contar). Solo se registra el evento
+      `rate_limit_store_failed` con el limitador y el código del error. Un 429 (límite alcanzado) es una
+      respuesta distinta. Excepción deliberada: `decrement` nunca rechaza, porque la biblioteca no espera
+      esa promesa y un rechazo terminaría el proceso; si falla, la petición sigue contando (lado estricto).
+    - **Limpieza**: `purgeExpiredRateLimits` borra las ventanas caducadas (un contador caducado ya se
+      ignora y se reinicia en el siguiente incremento). `server.ts` la ejecuta junto con la de sesiones
+      (cada hora); en serverless habrá que dispararla igual que la de sesiones (limpieza oportunista),
+      cosa que aún no está conectada.
+    - **Despliegue**: la migración debe estar aplicada ANTES de arrancar con esta versión: sin la tabla,
+      el login, el registro y la verificación fallan cerrados (500). Con Neon, el almacén usa el
+      endpoint pooler en tiempo de ejecución sin cambios (una sola sentencia por operación). El uso real
+      en Vercel/Neon no está probado todavía.
+  - **Limitaciones**: un cliente abusivo bloquea a quien comparta su IP; no hay bloqueo de cuentas.
 - **`REGISTRATION_OPEN`**: `false` por defecto (registro cerrado). Solo `true` o `false`; ver «Registro cerrado por defecto».
 - **`TRUST_PROXY`**: `false` por defecto (se usa la IP de la conexión y se ignora
   `X-Forwarded-For`). Solo se admite `false` o un número de saltos de 1 a 10; `true` se rechaza
@@ -321,7 +347,7 @@ modo existiera, nunca se resuelve.
   quien conoce la contraseña ve la diferencia.
 - **Barrera común**: `findValidByHash` exige `email_verified_at IS NOT NULL`, así que **toda ruta
   autenticada presente y futura** rechaza las sesiones de cuentas sin verificar.
-- **Límites** (en memoria, por proceso): reenvío 5/hora por IP y 3/hora por correo + IP; confirmación
+- **Límites** (en PostgreSQL, compartidos entre instancias): reenvío 5/hora por IP y 3/hora por correo + IP; confirmación
   10/15 min por IP.
 
 ### Fallo del proveedor y política de reintentos

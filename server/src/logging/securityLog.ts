@@ -25,6 +25,7 @@ export type SecurityEvent =
   | 'logout_succeeded'
   | 'csrf_rejected'
   | 'rate_limited'
+  | 'rate_limit_store_failed'
   | 'session_revocation_failed'
   | 'session_purged'
   | 'session_purge_failed'
@@ -47,6 +48,7 @@ const WARN_EVENTS: ReadonlySet<SecurityEvent> = new Set([
   'login_failed',
   'csrf_rejected',
   'rate_limited',
+  'rate_limit_store_failed',
   'session_revocation_failed',
   'session_purge_failed',
   'verification_email_skipped',
@@ -96,6 +98,8 @@ const EVENT_FIELDS: Record<SecurityEvent, readonly FieldName[]> = {
   logout_succeeded: ['userId'],
   csrf_rejected: ['ip', 'userId'],
   rate_limited: ['ip', 'emailId', 'limiter'],
+  // Fallo del almacén de contadores (PostgreSQL): solo el limitador y el código del error.
+  rate_limit_store_failed: ['limiter', 'errorCode'],
   session_revocation_failed: ['errorCode'],
   session_purged: ['count'],
   session_purge_failed: ['errorCode'],

@@ -21,6 +21,10 @@ import { createDisabledMailer, type Mailer } from './email/mailer.js';
 import { createResendMailer } from './email/resendMailer.js';
 import { createEmailLogId } from './logging/emailLogId.js';
 import { createSecurityLogger } from './logging/securityLog.js';
+import {
+  createPostgresRateLimitStoreFactory,
+  purgeExpiredRateLimits,
+} from './middleware/postgresRateLimitStore.js';
 
 const main = async (): Promise<void> => {
   loadDotEnvFile();
@@ -75,11 +79,28 @@ const main = async (): Promise<void> => {
     // LOG_HASH_KEY solo se usa para derivar los identificadores de correo de los logs; nunca se imprime.
     emailLogId: createEmailLogId(env.LOG_HASH_KEY),
     securityLogger,
+    // Contadores de los límites de peticiones en PostgreSQL (compartidos entre instancias). Si la base
+    // de datos falla, las rutas limitadas fallan cerradas (500), nunca sin límite.
+    rateLimitStoreFactory: createPostgresRateLimitStoreFactory({
+      db: pool,
+      hashKey: env.LOG_HASH_KEY,
+      logger: securityLogger,
+    }),
   });
 
   // Limpieza periódica de sesiones caducadas (temporizador unref; se detiene al cerrar el servidor).
   const sessionPurge = startSessionPurge({
-    purge: () => createSessionRepository(pool).purgeExpired(),
+    // Sesiones y contadores de límites caducados. Se intentan las dos limpiezas aunque una falle; el
+    // recuento que se registra es el de sesiones.
+    purge: async () => {
+      const [sessions, limits] = await Promise.allSettled([
+        createSessionRepository(pool).purgeExpired(),
+        purgeExpiredRateLimits(pool),
+      ]);
+      if (sessions.status === 'rejected') throw sessions.reason;
+      if (limits.status === 'rejected') throw limits.reason;
+      return sessions.value;
+    },
     logger: securityLogger,
   });
 

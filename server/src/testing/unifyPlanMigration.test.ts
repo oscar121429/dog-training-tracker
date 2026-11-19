@@ -26,8 +26,11 @@ describe('migración unify-plan-across-shifts: ordenación', () => {
       .filter((name) => name.endsWith('.sql'))
       .sort();
     expect(files.indexOf(FILE)).toBeGreaterThanOrEqual(0);
-    // Migraciones posteriores (fotografías de mascotas) pueden venir después.
-    expect(files.filter((name) => name > FILE)).toEqual(['1793800000000_create-pet-photos.sql']);
+    // Migraciones posteriores (fotografías de mascotas, contadores de límites) pueden venir después.
+    expect(files.filter((name) => name > FILE)).toEqual([
+      '1793800000000_create-pet-photos.sql',
+      '1793900000000_create-rate-limits.sql',
+    ]);
     expect(files.indexOf('1793600000000_add-training-shifts.sql')).toBeGreaterThanOrEqual(0);
     expect(files.indexOf('1793600000000_add-training-shifts.sql')).toBeLessThan(
       files.indexOf(FILE),

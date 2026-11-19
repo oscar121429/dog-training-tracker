@@ -3,6 +3,7 @@ import type { Request, RequestHandler } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import type { EmailLogId } from '../logging/emailLogId.js';
 import { requestLogFields, type SecurityLogger } from '../logging/securityLog.js';
+import type { RateLimitStoreFactory } from './postgresRateLimitStore.js';
 
 // Límites de peticiones de registro y login.
 //
@@ -10,10 +11,10 @@ import { requestLogFields, type SecurityLogger } from '../logging/securityLog.js
 // CPU y 64 MiB por intento), que de otro modo permitiría saturar el servidor.
 //
 // LIMITACIONES (importantes):
-//  - El almacén es EN MEMORIA y por proceso: se vacía al reiniciar y NO se comparte entre
-//    instancias. Es válido para desarrollo y una sola instancia. Antes de ejecutar varias instancias
-//    hará falta un almacén compartido (p. ej. PostgreSQL o Redis). Por sí sola, esta implementación
-//    no constituye una solución de producción completa.
+//  - ALMACÉN. Con `storeFactory` (así lo conecta server.ts) los contadores viven en PostgreSQL
+//    (postgresRateLimitStore.ts): se comparten entre instancias, sobreviven a los reinicios y, si la
+//    base de datos falla, la petición falla cerrada (500). Sin `storeFactory` (pruebas unitarias) se
+//    usa el almacén EN MEMORIA de la biblioteca, que es por proceso y no se comparte.
 //  - Se limita por IP: un cliente abusivo bloquea a quien comparta su IP (oficina, NAT). Con
 //    TRUST_PROXY mal configurado, o todos comparten la IP del proxy o un cliente puede falsificar la
 //    suya (ver config/http.ts y .env.example).
@@ -65,6 +66,9 @@ export interface RateLimiters {
 export interface RateLimiterDependencies {
   logger: SecurityLogger;
   emailLogId: EmailLogId;
+  // Crea el almacén de contadores de cada limitador (uno distinto por limitador). Sin él se usa el
+  // almacén en memoria de express-rate-limit (pruebas y desarrollo sin base de datos).
+  storeFactory?: RateLimitStoreFactory;
 }
 
 // La IP es la que calcula Express (req.ip) según TRUST_PROXY; las IPv6 se agrupan por subred (/56)
@@ -82,7 +86,7 @@ const emailOf = (req: Request): string | undefined => {
 
 export const createRateLimiters = (
   settings: RateLimitSettings,
-  { logger, emailLogId }: RateLimiterDependencies,
+  { logger, emailLogId, storeFactory }: RateLimiterDependencies,
 ): RateLimiters => {
   const build = (
     name: string,
@@ -102,6 +106,7 @@ export const createRateLimiters = (
       standardHeaders: 'draft-7',
       legacyHeaders: false,
       keyGenerator: options.key,
+      ...(storeFactory ? { store: storeFactory(name, rule) } : {}),
       ...(options.skip ? { skip: options.skip } : {}),
       skipSuccessfulRequests: options.skipSuccessfulRequests ?? false,
       // Respuesta genérica: no revela qué límite se agotó ni nada de la cuenta.
