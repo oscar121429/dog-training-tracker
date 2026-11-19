@@ -5,6 +5,7 @@ import type { HttpConfig } from './config/http.js';
 import type { EmailLogId } from './logging/emailLogId.js';
 import { createSecurityLogger, type SecurityLogger } from './logging/securityLog.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { createClientApp } from './middleware/clientApp.js';
 import { noStore } from './middleware/noStore.js';
 import { createOriginCheck } from './middleware/originCheck.js';
 import {
@@ -46,6 +47,9 @@ export interface AppDependencies {
   securityLogger?: SecurityLogger;
   // Por defecto, los límites aprobados (DEFAULT_RATE_LIMITS). Los tests los sustituyen.
   rateLimits?: RateLimitSettings;
+  // Carpeta del build del cliente (client/dist). Si se indica, la API también sirve la web en el
+  // mismo origen; si no, solo responde la API (desarrollo, donde la web la sirve Vite, y pruebas).
+  clientDistDir?: string;
 }
 
 // No abre ningún puerto: permite probar la API con Supertest.
@@ -163,6 +167,11 @@ export const createApp = (deps: AppDependencies): Express => {
       logger,
     }),
   );
+
+  // La web, después de TODAS las rutas de la API para no poder taparlas, y antes del 404 JSON.
+  if (deps.clientDistDir !== undefined) {
+    app.use(createClientApp({ distDir: deps.clientDistDir }));
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);

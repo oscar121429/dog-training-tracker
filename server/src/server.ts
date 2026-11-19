@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { createApp } from './app.js';
 import { createPostgresAuthService } from './auth/postgresAuthService.js';
 import { createPostgresVerificationService } from './auth/postgresVerificationService.js';
@@ -53,7 +54,15 @@ const main = async (): Promise<void> => {
     logger: securityLogger,
   });
 
+  // Solo en producción la API sirve también la web compilada. Desde server/dist, client/dist está en
+  // ../../client/dist. Si falta el build, createApp falla y el servidor no arranca.
+  const clientDistDir =
+    env.NODE_ENV === 'production'
+      ? path.resolve(import.meta.dirname, '../../client/dist')
+      : undefined;
+
   const app = createApp({
+    clientDistDir,
     checkDatabase: () => checkDatabase(pool),
     authService,
     verificationService,
